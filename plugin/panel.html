@@ -21,7 +21,7 @@ button.ghost{background:#f0f0f0;color:#1a1a1a}.member{display:flex;justify-conte
 <input id="mModel" placeholder="模型名 deepseek-chat" size="20">
 <input id="mKey" type="password" placeholder="API key" size="24">
 <button onclick="addMember()">添加成员</button>
-<button class="ghost" onclick="checkAll()">检测 API</button></div>
+<button class="ghost" onclick="checkAll()">检测 API</button><button class="ghost" onclick="clearAll()">清理 API</button></div>
 <small>key 保存在本机浏览器 localStorage，不上传任何服务器；发言时直接发给各厂商接口。</small>
 <div id="checkOut"></div></section>
 <section class="card"><h3>讨论</h3>
@@ -39,6 +39,8 @@ ms.map((m,i)=>`<div class="member"><span>${m.name} · ${m.model} <small>${m.base
 function addMember(){const name=mName.value.trim(),baseUrl=mBase.value.trim().replace(/\/$/,''),model=mModel.value.trim(),key=mKey.value.trim()
 if(!name||!baseUrl||!model||!key)return alert('四项都要填')
 const ms=store.members;ms.push({name,baseUrl,model,key});store.members=ms;mKey.value='';render()}
+function clearAll(){if(!confirm('确定清理全部成员和 API key？此操作不可恢复'))return
+localStorage.removeItem('ai-group-chat-members');render();document.getElementById('checkOut').innerHTML='已清理全部 API'}
 function removeMember(i){const ms=store.members;ms.splice(i,1);store.members=ms;render()}
 async function checkAll(){const out=document.getElementById('checkOut');out.innerHTML=''
 for(const m of store.members){const t0=Date.now();let line

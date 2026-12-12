@@ -110,6 +110,7 @@ window.__ModuleLoader__.load({
         input('key', 'API key', 'password'),
         h('button', { onClick: addMember }, '添加成员'),
         h('button', { onClick: checkAll }, '检测 API'),
+        h('button', { onClick: () => { if (window.confirm('确定清理全部成员和 API key？此操作不可恢复')) { setMembers([]); saveMembers([]); say('已清理全部 API') } } }, '清理 API'),
         h('h3', null, '讨论'),
         h('textarea', {
           rows: 3, style: { width: '96%' }, placeholder: '输入话题', value: topic,
