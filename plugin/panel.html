@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI 群聊</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:0;background:#111;color:#eee}
+header{padding:14px 18px;background:#1c1c1c}h1{font-size:18px;margin:0}
+main{max-width:900px;margin:0 auto;padding:16px}
+.card{background:#1c1c1c;border:1px solid #333;border-radius:10px;padding:14px;margin-bottom:14px}
+input,textarea{background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:8px;margin:4px 4px 4px 0}
+button{background:#c0392b;color:#fff;border:0;border-radius:6px;padding:8px 14px;cursor:pointer;margin:4px 4px 4px 0}
+button.ghost{background:#333}.member{display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid #2a2a2a}
+.msg{padding:10px 0;border-bottom:1px solid #2a2a2a;white-space:pre-wrap}.who{font-weight:700;color:#f39c12}
+.think{color:#999;font-size:13px;white-space:pre-wrap}.ok{color:#2ecc71}.bad{color:#e74c3c}small{color:#999}
+</style></head><body>
+<header><h1>AI 群聊</h1><small>由 Happy 与奶蛙共同整理 · key 只存在你自己的浏览器里</small></header>
+<main>
+<section class="card"><h3>成员（填 API 就能用）</h3><div id="members"></div>
+<div><input id="mName" placeholder="名字，如 DeepSeek" size="14">
+<input id="mBase" placeholder="接口地址 https://api.deepseek.com/v1" size="34">
+<input id="mModel" placeholder="模型名 deepseek-chat" size="20">
+<input id="mKey" type="password" placeholder="API key" size="24">
+<button onclick="addMember()">添加成员</button>
+<button class="ghost" onclick="checkAll()">检测 API</button></div>
+<small>key 保存在本机浏览器 localStorage，不上传任何服务器；发言时直接发给各厂商接口。</small>
+<div id="checkOut"></div></section>
+<section class="card"><h3>讨论</h3>
+<textarea id="topic" rows="3" style="width:96%" placeholder="输入话题"></textarea><br>
+<label><input type="checkbox" id="debate"> 辩论模式</label>
+<label><input type="checkbox" id="thinking"> 显示思考过程</label>
+<button onclick="discuss()">开始讨论</button><div id="out"></div></section>
+</main>
+<script>
+const store={get members(){try{return JSON.parse(localStorage.getItem('ai-group-chat-members')||'[]')}catch{return[]}},
+set members(v){localStorage.setItem('ai-group-chat-members',JSON.stringify(v))}}
+function render(){const ms=store.members;document.getElementById('members').innerHTML=ms.length?
+ms.map((m,i)=>`<div class="member"><span>${m.name} · ${m.model} <small>${m.baseUrl}</small></span><button class="ghost" onclick="removeMember(${i})">删除</button></div>`).join('')
+:'<small>还没有成员，先在下面添加。</small>'}
+function addMember(){const name=mName.value.trim(),baseUrl=mBase.value.trim().replace(/\/$/,''),model=mModel.value.trim(),key=mKey.value.trim()
+if(!name||!baseUrl||!model||!key)return alert('四项都要填')
+const ms=store.members;ms.push({name,baseUrl,model,key});store.members=ms;mKey.value='';render()}
+function removeMember(i){const ms=store.members;ms.splice(i,1);store.members=ms;render()}
+async function checkAll(){const out=document.getElementById('checkOut');out.innerHTML=''
+for(const m of store.members){const t0=Date.now();let line
+try{const r=await fetch(m.baseUrl+'/models',{headers:{Authorization:'Bearer '+m.key}})
+if(!r.ok)line=`<span class="bad">✗ ${m.name} HTTP ${r.status}</span>`
+else{const d=await r.json();const ids=(d.data||[]).map(x=>x.id)
+line=ids.includes(m.model)?`<span class="ok">✓ ${m.name} 连通，模型存在，${Date.now()-t0}ms</span>`
+:`<span class="bad">✗ ${m.name} 连通但模型 ${m.model} 不在可用列表（共 ${ids.length} 个）</span>`}}
+catch(e){line=`<span class="bad">✗ ${m.name} 网络错误（可能是浏览器跨域限制）</span>`}
+out.innerHTML+=`<div>${line}</div>`}}
+async function discuss(){const out=document.getElementById('out');out.innerHTML='';const prior=[]
+for(const m of store.members){
+const user=document.getElementById('debate').checked&&prior.length?
+`话题：${topic.value}\n\n前面成员的发言：\n${prior.map(p=>`【${p.name}】${p.reply}`).join('\n\n')}\n\n请表态：同意哪点、反驳哪点，给出论据。`:topic.value
+try{const r=await fetch(m.baseUrl+'/chat/completions',{method:'POST',
+headers:{'Content-Type':'application/json',Authorization:'Bearer '+m.key},
+body:JSON.stringify({model:m.model,messages:[{role:'system',content:'直接回答，不要寒暄，不要复述问题，保持简洁。'},{role:'user',content:user}],max_tokens:800})})
+if(!r.ok)throw new Error('HTTP '+r.status)
+const d=await r.json();const msg=d.choices?.[0]?.message||{};const reply=msg.content||'';prior.push({name:m.name,reply})
+const think=msg.reasoning_content||msg.reasoning||msg.thinking||null
+out.innerHTML+=`<div class="msg"><span class="who">${m.name}</span>\n${document.getElementById('thinking').checked?
+`<details><summary>思考过程</summary><div class="think">${think||'这条没有思考过程（接口未返回）'}</div></details>`:''}${reply}</div>`}
+catch(e){out.innerHTML+=`<div class="msg"><span class="who">${m.name}</span> <span class="bad">发言失败：${e.message}</span></div>`}}}
+render()
+</script></body></html>
