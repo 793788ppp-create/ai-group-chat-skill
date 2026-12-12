@@ -50,7 +50,7 @@ dsh plugin --profile web update dsh-ai-group-chat
 
 ## 工具
 
-- `ai_group_chat(topic, only?, show_thinking?, mode?, rounds?)` — 依次让成员发言，返回各自回复与厂商 usage。`only` 指定出场成员；`show_thinking` 附带思考过程（厂商接口返回时才有，不返回的如实标注）；`mode=debate` 时后发言者看得到前面发言并表态反驳，`rounds` 轮数默认 1、上限 3。
+- `ai_group_chat(topic, only?, show_thinking?, mode?, rounds?, budget_tokens?, summary?)` — 依次让成员发言，返回各自回复与厂商 usage。`only` 指定出场成员；`show_thinking` 附带思考过程（厂商接口返回时才有，不返回的如实标注）；`mode=debate` 时后发言者看得到前面发言并表态反驳，`rounds` 轮数默认 1、上限 3。
 - `ai_group_chat_check(only?)` — API 检测：key 是否设置、接口连通性与延迟、模型名是否真实存在；DeepSeek/Kimi 额外查余额，其余厂商如实标注无余额接口。只检测不发言，不产生对话费用。
 - `ai_group_chat_members(action, ...)` — 成员管理：`add` 添加任意模型（名字、接口地址、模型名、key 环境变量名、人设可选）、`remove` 删除、`list` 列出并显示 key 是否设置。
 
@@ -63,4 +63,4 @@ dsh plugin --profile web update dsh-ai-group-chat
 
 ## 状态
 
-v0.1.0：三工具已通并真机验证加载；总结导出、预算熔断、成员人设预设在路线图上（见仓库根目录 SKILL.md 的分期）。等成熟后再上架插件市场。
+v0.1.0：四工具 + 侧边栏页面已真机验证加载。人设可套预设或自定义填写；纪要可开关；预算熔断按 token 上限自动停。
