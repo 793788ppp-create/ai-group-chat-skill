@@ -1,20 +1,29 @@
 # dsh-ai-group-chat
 
-DeepSeek Harness（DSH）插件：让多个大模型在同一话题里轮流发言，主持人调度并统计用量。
+DeepSeek Harness（DSH）插件：让多个大模型在同一话题里轮流发言、互相反驳，主持人调度、检测 API、统计用量。可以添加任意 OpenAI 兼容接口的模型。
 
 > 由 Happy 与他的 AI 助手奶蛙共同整理，经验来自两人真实搭建、运营一个八成员 AI 群聊空间的全过程。MIT License。
+> 已在 DSH 0.2.2-rc.5（Node v24）真机验证：可安装、可加载、三个工具全部注册成功。
 
 ## 安装
+
+需要 Node.js 24.9+。
 
 ```bash
 dsh plugin --profile web add "github:793788ppp-create/ai-group-chat-skill#path:/plugin"
 ```
 
-（插件文件位于仓库 `plugin/` 目录；npm 发布后可用包名 `dsh-ai-group-chat` 安装。）
+更新已装插件：
+
+```bash
+dsh plugin --profile web update dsh-ai-group-chat
+```
+
+（npm 发布后可用包名 `dsh-ai-group-chat` 安装。）
 
 ## 配置
 
-在 profile 的 patch 里配置成员，key 只从环境变量读，绝不写明文：
+成员可以写在 profile 的 patch 里，也可以装好后用 `ai_group_chat_members` 工具运行时添加。key 只从环境变量读，绝不写明文：
 
 ```yaml
 - insert:
@@ -28,20 +37,24 @@ dsh plugin --profile web add "github:793788ppp-create/ai-group-chat-skill#path:/
             apiKeyEnv: DEEPSEEK_API_KEY
         maxTokensPerMember: 800
         timeoutMs: 120000
+        showThinking: false
 ```
 
 成员接口需为 OpenAI 兼容的 `/chat/completions`。
 
 ## 工具
 
-`ai_group_chat(topic, only?)` — 依次让成员发言，返回各自回复与厂商 usage。`only` 可指定出场成员。
+- `ai_group_chat(topic, only?, show_thinking?, mode?, rounds?)` — 依次让成员发言，返回各自回复与厂商 usage。`only` 指定出场成员；`show_thinking` 附带思考过程（厂商接口返回时才有，不返回的如实标注）；`mode=debate` 时后发言者看得到前面发言并表态反驳，`rounds` 轮数默认 1、上限 3。
+- `ai_group_chat_check(only?)` — API 检测：key 是否设置、接口连通性与延迟、模型名是否真实存在；DeepSeek/Kimi 额外查余额，其余厂商如实标注无余额接口。只检测不发言，不产生对话费用。
+- `ai_group_chat_members(action, ...)` — 成员管理：`add` 添加任意模型（名字、接口地址、模型名、key 环境变量名、人设可选）、`remove` 删除、`list` 列出并显示 key 是否设置。
 
 ## 注意
 
 - 话题内容会分别发给每位出场成员背后的厂商，敏感内容先提醒用户。
 - 每位成员发言都真实计费；用量以厂商返回为准，本插件不估算冒充账单。
-- 串行发言，单成员超时/失败不阻塞其他成员。
+- 串行发言防限流，单成员超时/失败不阻塞其他成员。
+- key 只填环境变量名，绝不填原文；报错不回显响应体，避免带出敏感信息。
 
 ## 状态
 
-v0.1.0 骨架版：工具注册、串行调度、用量收集已通；辩论模式、总结导出、预算熔断在路线图上（见仓库根目录 SKILL.md 的分期）。
+v0.1.0：三工具已通并真机验证加载；总结导出、预算熔断、成员人设预设在路线图上（见仓库根目录 SKILL.md 的分期）。等成熟后再上架插件市场。
