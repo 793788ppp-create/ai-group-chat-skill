@@ -96,7 +96,7 @@ window.__ModuleLoader__.load({
         onChange: (e) => setForm({ ...form, [key]: e.target.value }),
         style: { margin: '4px 4px 4px 0', padding: '8px 10px', borderRadius: 10, border: '1px solid var(--dsw-alias-border, #d9d9d9)', outline: 'none', background: 'var(--dsw-alias-surface, #fff)', color: 'inherit' },
       })
-      return h('div', { style: { padding: 20, maxWidth: 900, color: 'var(--dsw-alias-text-primary, #1a1a1a)', fontFamily: 'system-ui, sans-serif', fontSize: 14 } },
+      return h('div', { style: { padding: 20, maxWidth: 900, color: 'var(--dsw-alias-text-primary, #1a1a1a)', fontFamily: "-apple-system, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif", letterSpacing: '0.01em', fontSize: 14 } },
         h('h2', null, 'AI 群聊'),
         members.length ? null : h('p', null, '提示：添加第一位成员后开始群聊，key 只存在你自己的浏览器里。'),
         h('h3', null, '成员'),
