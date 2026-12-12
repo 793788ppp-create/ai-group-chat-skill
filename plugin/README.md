@@ -42,6 +42,12 @@ dsh plugin --profile web update dsh-ai-group-chat
 
 成员接口需为 OpenAI 兼容的 `/chat/completions`。
 
+## 页面
+
+装好插件后，DSH 侧边栏出现「AI 群聊」入口，点开是现成页面：填名字、接口地址、模型名、API key 添加成员，检测连通，输入话题开始讨论（辩论模式、思考过程开关都在页面上）。key 只存在本机浏览器。报错逐成员提示：key 错、模型不存在、跨域限制分别说明，单成员失败不影响其他人。
+
+不想装插件也可以直接打开本目录的 `panel.html`，同一个页面，下载双击即可。
+
 ## 工具
 
 - `ai_group_chat(topic, only?, show_thinking?, mode?, rounds?)` — 依次让成员发言，返回各自回复与厂商 usage。`only` 指定出场成员；`show_thinking` 附带思考过程（厂商接口返回时才有，不返回的如实标注）；`mode=debate` 时后发言者看得到前面发言并表态反驳，`rounds` 轮数默认 1、上限 3。
