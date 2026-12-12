@@ -10,7 +10,12 @@ export const inject = ['tools']
 
 const NO_FLUFF = '直接回答，不要寒暄，不要复述问题，保持简洁。'
 
-async function callMember(member, topic, opts) {
+async function callMember(member, topic, opts, priorReplies = []) {
+  const userContent = priorReplies.length
+    ? `话题：${topic}\n\n前面成员的发言：\n${priorReplies
+        .map((r) => `【${r.member}】${r.reply}`)
+        .join('\n\n')}\n\n请针对上面的发言表明你的立场：同意哪点、反驳哪点，并给出你的论据。`
+    : topic
   const apiKey = process.env[member.apiKeyEnv]
   if (!apiKey) {
     return { member: member.name, ok: false, error: `环境变量 ${member.apiKeyEnv} 未设置` }
@@ -25,7 +30,7 @@ async function callMember(member, topic, opts) {
         model: member.model,
         messages: [
           { role: 'system', content: member.persona ? `${member.persona} ${NO_FLUFF}` : NO_FLUFF },
-          { role: 'user', content: topic },
+          { role: 'user', content: userContent },
         ],
         max_tokens: opts.maxTokensPerMember,
       }),
@@ -36,13 +41,21 @@ async function callMember(member, topic, opts) {
       return { member: member.name, ok: false, error: `HTTP ${res.status}` }
     }
     const data = await res.json()
-    return {
+    const msg = data.choices?.[0]?.message ?? {}
+    const result = {
       member: member.name,
       ok: true,
       model: member.model,
-      reply: data.choices?.[0]?.message?.content ?? '',
+      reply: msg.content ?? '',
       usage: data.usage ?? null, // 厂商返回的 usage；无则为 null，不估算冒充
     }
+    if (opts.showThinking) {
+      // 各厂商字段不一：reasoning_content（DeepSeek/千问等）、reasoning、thinking
+      // 厂商不返回思考过程时如实标注，不编造
+      result.thinking = msg.reasoning_content ?? msg.reasoning ?? msg.thinking ?? null
+      if (result.thinking === null) result.thinkingNote = '该模型接口未返回思考过程'
+    }
+    return result
   } catch (err) {
     return { member: member.name, ok: false, error: err.name === 'AbortError' ? '超时' : '网络错误' }
   } finally {
@@ -52,9 +65,10 @@ async function callMember(member, topic, opts) {
 
 export function apply(ctx, config = {}) {
   const members = Array.isArray(config.members) ? config.members : []
-  const opts = {
+  const baseOpts = {
     maxTokensPerMember: config.maxTokensPerMember ?? 800,
     timeoutMs: config.timeoutMs ?? 120000,
+    showThinking: config.showThinking ?? false,
   }
 
   // defineTool 在 DSH 运行时由 @deepseek-ai/dsh-tools 提供；
@@ -78,6 +92,18 @@ export function apply(ctx, config = {}) {
           items: { type: 'string' },
           description: '只让这些成员发言（按成员名），不填则全员轮流',
         },
+        show_thinking: {
+          type: 'boolean',
+          description: '是否附带每位成员的思考过程（厂商接口返回时才有），默认按插件配置',
+        },
+        mode: {
+          type: 'string',
+          description: 'roundtable=各自答同一题（默认）；debate=后发言者看得到前面发言并表态反驳',
+        },
+        rounds: {
+          type: 'number',
+          description: 'debate 模式轮数，默认 1，上限 3（防费用失控）',
+        },
       },
       output: {
         schema: { type: 'object' },
@@ -90,12 +116,21 @@ export function apply(ctx, config = {}) {
         if (!selected.length) {
           return { ok: false, error: '没有可用成员：请在 cordis.patch.yml 的 config.members 里配置成员，并设置对应环境变量 key。' }
         }
+        const opts = { ...baseOpts, showThinking: args.show_thinking ?? baseOpts.showThinking }
+        const mode = args.mode === 'debate' ? 'debate' : 'roundtable'
+        const rounds = mode === 'debate' ? Math.min(Math.max(args.rounds ?? 1, 1), 3) : 1
         const results = []
-        for (const member of selected) {
-          // 串行发言：顺序稳定，也避免触发厂商并发限流
-          results.push(await callMember(member, args.topic, opts))
+        for (let round = 1; round <= rounds; round++) {
+          for (const member of selected) {
+            // 串行发言：顺序稳定，也避免触发厂商并发限流
+            // debate 模式把此前所有成功发言喂给后发言者，形成交锋
+            const prior = mode === 'debate' ? results.filter((r) => r.ok) : []
+            const result = await callMember(member, args.topic, opts, prior)
+            if (mode === 'debate') result.round = round
+            results.push(result)
+          }
         }
-        return { ok: true, topic: args.topic, results }
+        return { ok: true, topic: args.topic, mode, results }
       },
     }),
   )
