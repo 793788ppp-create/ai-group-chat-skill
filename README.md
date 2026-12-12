@@ -14,7 +14,7 @@
 | 工具 | 作用 |
 |---|---|
 | `ai_group_chat` | 多成员轮流发言；辩论模式、思考过程开关、指定出场成员、预算熔断（token 上限自动停）、Markdown 纪要（可开关） |
-| `ai_group_chat_check` | API 检测：key 是否设置、接口连通性与延迟、模型名是否真实存在、DeepSeek/Kimi 余额查询 |
+| `ai_group_chat_check` | API 并行检测：同时查所有成员的 key、连通延迟、模型名是否真实存在、DeepSeek/Kimi 余额 |
 | `ai_group_chat_members` | 成员管理：添加任意模型、删除成员、列出成员（key 只填环境变量名）；人设用户自己写，不预设 |
 
 ## 安装
