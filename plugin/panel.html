@@ -13,7 +13,7 @@ button.ghost{background:#f0f0f0;color:#1a1a1a}.member{display:flex;justify-conte
 .msg{padding:10px 0;border-bottom:1px solid #eee;white-space:pre-wrap}.who{font-weight:600;color:#1a1a1a}
 .think{color:#8a8a8a;font-size:13px;white-space:pre-wrap}.ok{color:#16a34a}.bad{color:#dc2626}small{color:#8a8a8a}
 </style></head><body>
-<header><h1>AI 群聊</h1><small>由 Happy 与奶蛙共同整理 · key 只存在你自己的浏览器里</small></header>
+<header><h1>AI 群聊</h1><small>填好 API 就能开始群聊，key 只存在你自己的浏览器里</small></header>
 <main>
 <section class="card"><h3>成员（填 API 就能用）</h3><div id="members"></div>
 <div><input id="mName" placeholder="名字，如 DeepSeek" size="14">
@@ -22,7 +22,7 @@ button.ghost{background:#f0f0f0;color:#1a1a1a}.member{display:flex;justify-conte
 <input id="mKey" type="password" placeholder="API key" size="24">
 <button onclick="addMember()">添加成员</button>
 <button class="ghost" onclick="checkAll()">检测 API</button><button class="ghost" onclick="clearAll()">清理 API</button></div>
-<small>key 保存在本机浏览器 localStorage，不上传任何服务器；发言时直接发给各厂商接口。</small>
+<small id="hint">提示：添加第一位成员后这行提示会消失。key 只存在本机，不上传。</small>
 <div id="checkOut"></div></section>
 <section class="card"><h3>讨论</h3>
 <textarea id="topic" rows="3" style="width:96%" placeholder="输入话题"></textarea><br>
@@ -33,7 +33,7 @@ button.ghost{background:#f0f0f0;color:#1a1a1a}.member{display:flex;justify-conte
 <script>
 const store={get members(){try{return JSON.parse(localStorage.getItem('ai-group-chat-members')||'[]')}catch{return[]}},
 set members(v){localStorage.setItem('ai-group-chat-members',JSON.stringify(v))}}
-function render(){const ms=store.members;document.getElementById('members').innerHTML=ms.length?
+function render(){const ms=store.members;const hint=document.getElementById('hint');if(hint)hint.style.display=ms.length?'none':'';document.getElementById('members').innerHTML=ms.length?
 ms.map((m,i)=>`<div class="member"><span>${m.name} · ${m.model} <small>${m.baseUrl}</small></span><button class="ghost" onclick="removeMember(${i})">删除</button></div>`).join('')
 :'<small>还没有成员，先在下面添加。</small>'}
 function addMember(){const name=mName.value.trim(),baseUrl=mBase.value.trim().replace(/\/$/,''),model=mModel.value.trim(),key=mKey.value.trim()

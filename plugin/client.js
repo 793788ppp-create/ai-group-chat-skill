@@ -97,13 +97,13 @@ window.__ModuleLoader__.load({
       })
       return h('div', { style: { padding: 20, maxWidth: 900, color: 'var(--dsw-alias-text-primary, #1a1a1a)', fontFamily: 'system-ui, sans-serif', fontSize: 14 } },
         h('h2', null, 'AI 群聊'),
-        h('p', null, '填 API 就能用；key 只存在你自己的浏览器里。'),
+        members.length ? null : h('p', null, '提示：添加第一位成员后开始群聊，key 只存在你自己的浏览器里。'),
         h('h3', null, '成员'),
         members.length
           ? members.map((m, i) => h('div', { key: i },
               `${m.name} · ${m.model} `,
               h('button', { onClick: () => removeMember(i) }, '删除')))
-          : h('p', null, '还没有成员，先在下面添加。'),
+          : h('p', null, '还没有成员，在下面填好 API 添加第一位。'),
         input('name', '名字，如 DeepSeek'),
         input('baseUrl', '接口地址 https://api.deepseek.com/v1'),
         input('model', '模型名 deepseek-chat'),
