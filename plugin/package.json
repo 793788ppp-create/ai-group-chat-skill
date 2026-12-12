@@ -5,7 +5,11 @@
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "entry": "./client.js"
+      "entry": "./client.js",
+      "platform": "web",
+      "inject": [
+        "slots"
+      ]
     }
   },
   "engines": {
