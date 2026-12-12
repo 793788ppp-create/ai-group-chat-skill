@@ -28,7 +28,7 @@ button.ghost{background:#f0f0f0;color:#1a1a1a}.member{display:flex;justify-conte
 <textarea id="topic" rows="3" style="width:96%" placeholder="输入话题"></textarea><br>
 <label><input type="checkbox" id="debate"> 辩论模式</label>
 <label><input type="checkbox" id="thinking"> 显示思考过程</label>
-<button onclick="discuss()">开始讨论</button><div id="out"></div></section>
+<button class="ghost" onclick="voice()">🎤 语音输入</button><button onclick="discuss()">开始讨论</button><div id="out"></div></section>
 </main>
 <script>
 const store={get members(){try{return JSON.parse(localStorage.getItem('ai-group-chat-members')||'[]')}catch{return[]}},
@@ -74,5 +74,11 @@ if(document.getElementById('thinking').checked){
 const det=document.createElement('details');det.innerHTML=`<summary>思考过程</summary><div class="think">${think||'这条没有思考过程（接口未返回）'}</div>`
 div.insertBefore(det,body)}}
 catch(e){body.innerHTML=`<span class="bad">发言失败：${e.message}</span>`}}}
+function voice(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition
+if(!SR)return alert('当前浏览器不支持语音输入，换 Chrome/Edge 试试')
+const r=new SR();r.lang='zh-CN';r.interimResults=true
+r.onresult=e=>{let s='';for(const res of e.results)s+=res[0].transcript;topic.value=s}
+r.onerror=e=>alert('语音识别失败：'+e.error)
+r.start()}
 render()
 </script></body></html>
