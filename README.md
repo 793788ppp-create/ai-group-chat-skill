@@ -8,6 +8,12 @@
 
 把 `SKILL.md` 放进你的 skills 目录即可（纯文本，无脚本、无依赖）。
 
+### DeepSeek Harness（DSH）
+
+本仓库目前是纯 skill（`SKILL.md`），在 DSH 里可通过 Skill 管理/导入功能从本仓库导入使用。DSH 没有官方插件市场，插件分发渠道为 npm / git / tarball，并靠 GitHub 的 `dsh-plugin` topic 被发现；第三方商城（如 DSH Store）通过提交公开 GitHub 仓库地址收录。
+
+若要做成可上架的 DSH 原生插件，还需要补：`package.json`（含 `dsh.bundle.patch` 等插件字段）、插件入口代码（Host Plugin + Client Bundle）、构建产物与安装验证。当前版本先以 skill 形态发布，插件化在路线图上。
+
 ## 用法示例
 
 - 「帮我建一个 AI 群聊空间」
