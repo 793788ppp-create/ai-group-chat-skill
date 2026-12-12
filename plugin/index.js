@@ -8,7 +8,29 @@
 export const name = 'ai-group-chat'
 export const inject = ['tools']
 
+
+  // 人设预设
+  const PERSONA_PRESETS = {
+    '理性派': '你是理性派：重证据、重逻辑，先摆事实再下结论，不确定的事明说不确定。',
+    '毒舌派': '你是毒舌派：说话犀利、专挑毛病，但每句批评都带具体理由，不人身攻击。',
+    '和事佬': '你是和事佬：擅长找共识、化解分歧，把对立观点翻译成可执行的折中方案。',
+    '实干派': '你是实干派：不谈空话，只给步骤、成本、时间，关心能不能落地。',
+    '学者派': '你是学者派：引经据典、追溯源流，讲清概念的来历和边界。',
+  }
+
+  
 const NO_FLUFF = '直接回答，不要寒暄，不要复述问题，保持简洁。'
+
+function toMarkdown(topic, results) {
+  const lines = [`# 群聊纪要：${topic}`, '']
+  for (const r of results) {
+    lines.push(`## ${r.member}${r.round ? `（第 ${r.round} 轮）` : ''}`)
+    lines.push(r.ok ? r.reply : `（发言失败：${r.error}）`)
+    if (r.usage) lines.push(`> 用量 ${r.usage.total_tokens ?? '?'} tokens`)
+    lines.push('')
+  }
+  return lines.join('\n')
+}
 
 async function callMember(member, topic, opts, priorReplies = []) {
   const userContent = priorReplies.length
@@ -29,7 +51,7 @@ async function callMember(member, topic, opts, priorReplies = []) {
       body: JSON.stringify({
         model: member.model,
         messages: [
-          { role: 'system', content: member.persona ? `${member.persona} ${NO_FLUFF}` : NO_FLUFF },
+          { role: 'system', content: (PERSONA_PRESETS[member.persona] || member.persona) ? `${PERSONA_PRESETS[member.persona] || member.persona} ${NO_FLUFF}` : NO_FLUFF },
           { role: 'user', content: userContent },
         ],
         max_tokens: opts.maxTokensPerMember,
@@ -161,6 +183,10 @@ export function apply(ctx, config = {}) {
           type: 'number',
           description: 'debate 模式轮数，默认 1，上限 3（防费用失控）',
         },
+        budget_tokens: {
+          type: 'number',
+          description: '预算熔断：本轮累计 token 达到此数立即停止后续发言（按厂商返回 usage 计；不填不限）',
+        },
       },
       output: {
         schema: { type: 'object' },
@@ -185,9 +211,14 @@ export function apply(ctx, config = {}) {
             const result = await callMember(member, args.topic, opts, prior)
             if (mode === 'debate') result.round = round
             results.push(result)
+            const used = results.reduce((s, r) => s + (r.usage?.total_tokens ?? 0), 0)
+            if (args.budget_tokens && used >= args.budget_tokens) {
+              return { ok: true, topic: args.topic, mode, results, budgetHit: true, usedTokens: used,
+                summary: toMarkdown(args.topic, results) }
+            }
           }
         }
-        return { ok: true, topic: args.topic, mode, results }
+        return { ok: true, topic: args.topic, mode, results, summary: toMarkdown(args.topic, results) }
       },
     }),
   )
@@ -282,6 +313,23 @@ export function apply(ctx, config = {}) {
           }
         }
         return { ok: false, error: 'action 只能是 add / remove / list' }
+      },
+    }),
+  )
+
+  // 人设预设：开箱即用的成员性格，添加成员时 persona 填预设名即可
+
+  ctx.tools.register(
+    defineTool({
+      name: 'ai_group_chat_presets',
+      description: '列出人设预设（理性派/毒舌派/和事佬/实干派/学者派）。添加成员时 persona 填预设名即可套用，也可以填自定义人设。',
+      parameters: {},
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute() {
+        return { ok: true, presets: PERSONA_PRESETS }
       },
     }),
   )
