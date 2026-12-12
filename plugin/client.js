@@ -93,7 +93,7 @@ window.__ModuleLoader__.load({
       const input = (key, placeholder, type) => h('input', {
         placeholder, type: type || 'text', value: form[key],
         onChange: (e) => setForm({ ...form, [key]: e.target.value }),
-        style: { margin: '4px 4px 4px 0', padding: '8px 10px', borderRadius: 8, border: '1px solid var(--dsw-alias-border, #d9d9d9)', background: 'var(--dsw-alias-surface, #fff)', color: 'inherit' },
+        style: { margin: '4px 4px 4px 0', padding: '8px 10px', borderRadius: 10, border: '1px solid var(--dsw-alias-border, #d9d9d9)', outline: 'none', background: 'var(--dsw-alias-surface, #fff)', color: 'inherit' },
       })
       return h('div', { style: { padding: 20, maxWidth: 900, color: 'var(--dsw-alias-text-primary, #1a1a1a)', fontFamily: 'system-ui, sans-serif', fontSize: 14 } },
         h('h2', null, 'AI 群聊'),
