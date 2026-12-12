@@ -242,10 +242,8 @@ export function apply(ctx, config = {}) {
         if (!selected.length) {
           return { ok: false, error: '没有配置成员：请在 cordis.patch.yml 的 config.members 里配置成员。' }
         }
-        const results = []
-        for (const member of selected) {
-          results.push(await checkMember(member, baseOpts))
-        }
+        // 并行检测：同时查所有成员，总时长约等于最慢的一个
+        const results = await Promise.all(selected.map((member) => checkMember(member, baseOpts)))
         return { ok: results.every((r) => r.ok), results }
       },
     }),
