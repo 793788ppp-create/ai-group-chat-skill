@@ -63,6 +63,62 @@ async function callMember(member, topic, opts, priorReplies = []) {
   }
 }
 
+// 已知支持余额查询的厂商（OpenAI 兼容基址 -> 余额接口路径）
+// 其余厂商普通 key 无余额 API，如实标注，不编造数字
+const BALANCE_ENDPOINTS = [
+  { match: 'api.deepseek.com', path: '/user/balance' },
+  { match: 'api.moonshot.cn', path: '/users/me/balance' },
+  { match: 'api.moonshot.ai', path: '/users/me/balance' },
+]
+
+async function checkMember(member, opts) {
+  const started = Date.now()
+  const apiKey = process.env[member.apiKeyEnv]
+  if (!apiKey) {
+    return { member: member.name, ok: false, stage: 'key', error: `环境变量 ${member.apiKeyEnv} 未设置` }
+  }
+  const base = member.baseUrl.replace(/\/$/, '')
+  const headers = { Authorization: `Bearer ${apiKey}` }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), opts.timeoutMs)
+  try {
+    // 1) 拉模型列表：验证 key 有效 + 配置的模型名真实存在
+    const res = await fetch(`${base}/models`, { headers, signal: controller.signal })
+    if (!res.ok) {
+      return { member: member.name, ok: false, stage: 'models', error: `HTTP ${res.status}`, latencyMs: Date.now() - started }
+    }
+    const data = await res.json()
+    const ids = (data.data ?? []).map((m) => m.id)
+    const modelOk = ids.includes(member.model)
+    const result = {
+      member: member.name,
+      ok: modelOk,
+      model: member.model,
+      modelExists: modelOk,
+      availableModels: ids.length,
+      latencyMs: Date.now() - started,
+    }
+    if (!modelOk) result.error = `模型 ${member.model} 不在该账号可用列表里`
+    // 2) 余额（仅已知支持的厂商；失败不影响连通结论）
+    const bal = BALANCE_ENDPOINTS.find((b) => base.includes(b.match))
+    if (bal) {
+      try {
+        const bres = await fetch(`${base}${bal.path}`, { headers, signal: controller.signal })
+        result.balance = bres.ok ? await bres.json() : { error: `HTTP ${bres.status}` }
+      } catch {
+        result.balance = { error: '余额查询失败' }
+      }
+    } else {
+      result.balanceNote = '该厂商普通 key 无余额查询接口，请到厂商控制台看'
+    }
+    return result
+  } catch (err) {
+    return { member: member.name, ok: false, stage: 'network', error: err.name === 'AbortError' ? '超时' : '网络错误', latencyMs: Date.now() - started }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export function apply(ctx, config = {}) {
   const members = Array.isArray(config.members) ? config.members : []
   const baseOpts = {
@@ -131,6 +187,38 @@ export function apply(ctx, config = {}) {
           }
         }
         return { ok: true, topic: args.topic, mode, results }
+      },
+    }),
+  )
+
+  ctx.tools.register(
+    defineTool({
+      name: 'ai_group_chat_check',
+      description:
+        '检测每位成员的 API：key 是否已设置、接口是否连通、配置的模型名是否真实存在、延迟多少；DeepSeek/Kimi 额外查余额。只检测不发言，不产生对话费用。',
+      parameters: {
+        only: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '只检测这些成员（按成员名），不填则全部检测',
+        },
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args) {
+        const selected = args.only?.length
+          ? members.filter((m) => args.only.includes(m.name))
+          : members
+        if (!selected.length) {
+          return { ok: false, error: '没有配置成员：请在 cordis.patch.yml 的 config.members 里配置成员。' }
+        }
+        const results = []
+        for (const member of selected) {
+          results.push(await checkMember(member, baseOpts))
+        }
+        return { ok: results.every((r) => r.ok), results }
       },
     }),
   )
