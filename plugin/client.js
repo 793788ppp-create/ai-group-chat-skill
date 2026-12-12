@@ -18,6 +18,7 @@ window.__ModuleLoader__.load({
 
     function Page() {
       const [members, setMembers] = React.useState(loadMembers)
+    const [enabled, setEnabled] = React.useState(() => localStorage.getItem('ai-group-chat-enabled') !== '0')
       const [form, setForm] = React.useState({ name: '', baseUrl: '', model: '', key: '' })
       const [topic, setTopic] = React.useState('')
       const [debate, setDebate] = React.useState(false)
