@@ -9,14 +9,6 @@ export const name = 'ai-group-chat'
 export const inject = ['tools']
 
 
-  // 人设预设
-  const PERSONA_PRESETS = {
-    '理性派': '你是理性派：重证据、重逻辑，先摆事实再下结论，不确定的事明说不确定。',
-    '毒舌派': '你是毒舌派：说话犀利、专挑毛病，但每句批评都带具体理由，不人身攻击。',
-    '和事佬': '你是和事佬：擅长找共识、化解分歧，把对立观点翻译成可执行的折中方案。',
-    '实干派': '你是实干派：不谈空话，只给步骤、成本、时间，关心能不能落地。',
-    '学者派': '你是学者派：引经据典、追溯源流，讲清概念的来历和边界。',
-  }
 
   
 const NO_FLUFF = '直接回答，不要寒暄，不要复述问题，保持简洁。'
@@ -51,7 +43,7 @@ async function callMember(member, topic, opts, priorReplies = []) {
       body: JSON.stringify({
         model: member.model,
         messages: [
-          { role: 'system', content: (PERSONA_PRESETS[member.persona] || member.persona) ? `${PERSONA_PRESETS[member.persona] || member.persona} ${NO_FLUFF}` : NO_FLUFF },
+          { role: 'system', content: member.persona ? `${member.persona} ${NO_FLUFF}` : NO_FLUFF },
           { role: 'user', content: userContent },
         ],
         max_tokens: opts.maxTokensPerMember,
@@ -270,7 +262,7 @@ export function apply(ctx, config = {}) {
         base_url: { type: 'string', description: '接口地址，如 https://api.deepseek.com/v1（add 时必填）' },
         model: { type: 'string', description: '模型名，如 deepseek-chat（add 时必填）' },
         api_key_env: { type: 'string', description: '存放 key 的环境变量名，如 DEEPSEEK_API_KEY（add 时必填，只填变量名）' },
-        persona: { type: 'string', description: '人设（可选）：填预设名（理性派/毒舌派/和事佬/实干派/学者派）套用预设，或直接写自定义人设文本，用户自己填' },
+        persona: { type: 'string', description: '人设（可选）：用户自己写，不预设、不强加' },
       },
       output: {
         schema: { type: 'object' },
@@ -323,18 +315,4 @@ export function apply(ctx, config = {}) {
 
   // 人设预设：开箱即用的成员性格，添加成员时 persona 填预设名即可
 
-  ctx.tools.register(
-    defineTool({
-      name: 'ai_group_chat_presets',
-      description: '列出人设预设（理性派/毒舌派/和事佬/实干派/学者派）。添加成员时 persona 填预设名即可套用，也可以填自定义人设。',
-      parameters: {},
-      output: {
-        schema: { type: 'object' },
-        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
-      },
-      async execute() {
-        return { ok: true, presets: PERSONA_PRESETS }
-      },
-    }),
-  )
 }
