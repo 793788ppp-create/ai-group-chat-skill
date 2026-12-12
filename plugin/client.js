@@ -101,6 +101,10 @@ window.__ModuleLoader__.load({
           h('div', { style: S.row },
             h('button', { style: S.primary, onClick: addMember }, '添加成员'),
             h('button', { style: S.ghost, onClick: checkAll }, '检测 API'),
+            h('button', { style: S.ghost, onClick: () => {
+              const text = '请把这些成员同步到群聊（key 用环境变量名占位，我稍后设置）：\n' + members.map(m => `- ${m.name} ${m.baseUrl} ${m.model} 环境变量 ${m.name.toUpperCase().replace(/[^A-Z0-9]/g,'_')}_API_KEY`).join('\n')
+              navigator.clipboard?.writeText(text); say('✓ 同步文本已复制，粘贴到主对话发给 AI 即可')
+            } }, '同步到对话'),
             h('button', { style: S.ghost, onClick: () => { if (window.confirm('确定清理全部成员和 API key？此操作不可恢复')) { setMembers([]); saveMembers([]); say('已清理全部 API') } } }, '清理 API'))),
         h('div', { style: S.card },
           h('label', null,
