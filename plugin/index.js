@@ -183,6 +183,10 @@ export function apply(ctx, config = {}) {
           type: 'number',
           description: 'debate 模式轮数，默认 1，上限 3（防费用失控）',
         },
+        summary: {
+          type: 'boolean',
+          description: '是否附带 Markdown 纪要，默认 true；不想要纪要填 false',
+        },
         budget_tokens: {
           type: 'number',
           description: '预算熔断：本轮累计 token 达到此数立即停止后续发言（按厂商返回 usage 计；不填不限）',
@@ -214,11 +218,11 @@ export function apply(ctx, config = {}) {
             const used = results.reduce((s, r) => s + (r.usage?.total_tokens ?? 0), 0)
             if (args.budget_tokens && used >= args.budget_tokens) {
               return { ok: true, topic: args.topic, mode, results, budgetHit: true, usedTokens: used,
-                summary: toMarkdown(args.topic, results) }
+                summary: args.summary === false ? undefined : toMarkdown(args.topic, results) }
             }
           }
         }
-        return { ok: true, topic: args.topic, mode, results, summary: toMarkdown(args.topic, results) }
+        return { ok: true, topic: args.topic, mode, results, summary: args.summary === false ? undefined : toMarkdown(args.topic, results) }
       },
     }),
   )
@@ -266,7 +270,7 @@ export function apply(ctx, config = {}) {
         base_url: { type: 'string', description: '接口地址，如 https://api.deepseek.com/v1（add 时必填）' },
         model: { type: 'string', description: '模型名，如 deepseek-chat（add 时必填）' },
         api_key_env: { type: 'string', description: '存放 key 的环境变量名，如 DEEPSEEK_API_KEY（add 时必填，只填变量名）' },
-        persona: { type: 'string', description: '人设（可选）' },
+        persona: { type: 'string', description: '人设（可选）：填预设名（理性派/毒舌派/和事佬/实干派/学者派）套用预设，或直接写自定义人设文本，用户自己填' },
       },
       output: {
         schema: { type: 'object' },
