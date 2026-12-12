@@ -91,36 +91,51 @@ window.__ModuleLoader__.load({
         setBusy(false)
       }
 
-      const input = (key, placeholder, type) => h('input', {
-        placeholder, type: type || 'text', value: form[key],
-        onChange: (e) => setForm({ ...form, [key]: e.target.value }),
-        style: { margin: '4px 4px 4px 0', padding: '8px 10px', borderRadius: 10, border: '1px solid var(--dsw-alias-border, #d9d9d9)', outline: 'none', background: 'var(--dsw-alias-surface, #fff)', color: 'inherit' },
-      })
-      return h('div', { style: { padding: 20, maxWidth: 900, color: 'var(--dsw-alias-text-primary, #1a1a1a)', fontFamily: "-apple-system, 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif", letterSpacing: '0.01em', fontSize: 14 } },
-        h('h2', null, 'AI 群聊'),
-        members.length ? null : h('p', null, '提示：添加第一位成员后开始群聊，key 只存在你自己的浏览器里。'),
-        h('h3', null, '成员'),
-        members.length
-          ? members.map((m, i) => h('div', { key: i },
-              `${m.name} · ${m.model} `,
-              h('button', { onClick: () => removeMember(i) }, '删除')))
-          : h('p', null, '还没有成员，在下面填好 API 添加第一位。'),
-        input('name', '名字，如 DeepSeek'),
-        input('baseUrl', '接口地址 https://api.deepseek.com/v1'),
-        input('model', '模型名 deepseek-chat'),
-        input('key', 'API key', 'password'),
-        h('button', { onClick: addMember }, '添加成员'),
-        h('button', { onClick: checkAll }, '检测 API'),
-        h('button', { onClick: () => { if (window.confirm('确定清理全部成员和 API key？此操作不可恢复')) { setMembers([]); saveMembers([]); say('已清理全部 API') } } }, '清理 API'),
-        h('h3', null, '讨论'),
-        h('textarea', {
-          rows: 3, style: { width: '96%' }, placeholder: '输入话题', value: topic,
-          onChange: (e) => setTopic(e.target.value),
-        }),
-        h('label', null, h('input', { type: 'checkbox', checked: debate, onChange: (e) => setDebate(e.target.checked) }), ' 辩论模式 '),
-        h('label', null, h('input', { type: 'checkbox', checked: showThinking, onChange: (e) => setShowThinking(e.target.checked) }), ' 显示思考过程 '),
-        h('button', { onClick: discuss, disabled: busy }, busy ? '讨论中…' : '开始讨论'),
-        lines.map((t, i) => h('pre', { key: i, style: { whiteSpace: 'pre-wrap' } }, t)),
+      const S = {
+        page: { maxWidth: 720, margin: '0 auto', padding: '24px 20px', fontFamily: "-apple-system,'PingFang SC','Microsoft YaHei',system-ui,sans-serif", fontSize: 14, color: 'var(--dsw-alias-text-primary,#1a1a1a)' },
+        title: { fontSize: 20, fontWeight: 600, margin: '0 0 6px' },
+        hint: { color: '#8a8a8a', fontSize: 13, margin: '0 0 20px' },
+        card: { background: 'var(--dsw-alias-surface,#fff)', border: '1px solid var(--dsw-alias-border,#e8e8e8)', borderRadius: 14, padding: 20, marginBottom: 16 },
+        cardTitle: { fontSize: 15, fontWeight: 600, marginBottom: 14 },
+        grid: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 },
+        field: { display: 'flex', flexDirection: 'column', gap: 6 },
+        label: { fontSize: 13, color: '#666' },
+        input: { border: '1px solid #d9d9d9', borderRadius: 10, padding: '10px 12px', fontSize: 14, outline: 'none', width: '100%', boxSizing: 'border-box' },
+        row: { display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' },
+        primary: { background: '#4d6bfe', color: '#fff', border: '1px solid #4d6bfe', borderRadius: 10, padding: '9px 20px', fontSize: 14, cursor: 'pointer' },
+        ghost: { background: '#fff', color: '#333', border: '1px solid #d9d9d9', borderRadius: 10, padding: '9px 20px', fontSize: 14, cursor: 'pointer' },
+        member: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '10px 0', borderBottom: '1px solid #f0f0f0' },
+        del: { background: 'none', border: 'none', color: '#999', cursor: 'pointer', fontSize: 13 },
+        log: { whiteSpace: 'pre-wrap', background: '#f7f8fa', borderRadius: 10, padding: '10px 14px', marginTop: 10, fontSize: 13, lineHeight: 1.6 },
+      }
+      const field = (key, label, ph, type) => h('div', { style: S.field },
+        h('label', { style: S.label }, label),
+        h('input', { style: S.input, type: type || 'text', placeholder: ph, value: form[key], onChange: (e) => setForm({ ...form, [key]: e.target.value }) }))
+      return h('div', { style: S.page },
+        h('h2', { style: S.title }, 'AI 群聊'),
+        members.length ? null : h('p', { style: S.hint }, '添加第一位成员后开始群聊，key 只存在你自己的浏览器里。'),
+        h('div', { style: S.card },
+          h('div', { style: S.cardTitle }, '成员'),
+          members.length
+            ? members.map((m, i) => h('div', { key: i, style: S.member },
+                h('span', null, `${m.name} · ${m.model}`),
+                h('button', { style: S.del, onClick: () => removeMember(i) }, '删除')))
+            : h('p', { style: S.hint }, '还没有成员，在下面填好 API 添加第一位。'),
+          h('div', { style: S.grid },
+            field('name', '名字', '如 DeepSeek'),
+            field('model', '模型名', '如 deepseek-chat'),
+            field('baseUrl', '接口地址', 'https://api.deepseek.com/v1'),
+            field('key', 'API key', '粘贴 key', 'password')),
+          h('div', { style: S.row },
+            h('button', { style: S.primary, onClick: addMember }, '添加成员'),
+            h('button', { style: S.ghost, onClick: checkAll }, '检测 API'),
+            h('button', { style: S.ghost, onClick: () => { if (window.confirm('确定清理全部成员和 API key？此操作不可恢复')) { setMembers([]); saveMembers([]); say('已清理全部 API') } } }, '清理 API'))),
+        h('div', { style: S.card },
+          h('label', null,
+            h('input', { type: 'checkbox', checked: enabled, onChange: (e) => { setEnabled(e.target.checked); localStorage.setItem('ai-group-chat-enabled', e.target.checked ? '1' : '0') } }),
+            ' 群聊模式（关掉切回官方单聊）'),
+          h('p', { style: { ...S.hint, margin: '10px 0 0' } }, enabled ? '填好成员后，回到主对话说「让几个模型讨论一下」即可开始群聊。' : '群聊已关闭，主对话是官方单聊模式。')),
+        lines.map((t, i) => h('pre', { key: i, style: S.log }, t)),
       )
     }
 
