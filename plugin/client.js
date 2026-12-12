@@ -123,17 +123,35 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots'],
+      inject: ['slots', 'sidebarRightTabs'],
       apply(ctx) {
-        try {
+        const register = () => {
+          // 左侧面板列表入口 + 主区页面
           ctx.slots.register(
             { name: 'sidebar.panellist', id: 'ai-group-chat', order: 20, label: 'AI 群聊' },
             () => 'AI 群聊',
           )
           ctx.slots.register({ name: 'main', key: 'ai-group-chat' }, Page)
+          // 右侧栏标签页入口（部分版本侧边栏走这条）
+          if (ctx.sidebarRightTabs?.register) {
+            ctx.sidebarRightTabs.register({
+              id: 'ai-group-chat',
+              kind: 'ai-group-chat',
+              title: () => 'AI 群聊',
+              keepMounted: true,
+            })
+            ctx.slots.register({ name: 'sidebar.right.pane.tab', key: 'ai-group-chat' }, Page)
+          }
+        }
+        try {
+          if (ctx.slots.inject) {
+            ctx.slots.inject('sidebar.panellist', register)
+          } else {
+            register()
+          }
         } catch (err) {
-          // 插槽名随 DSH 版本变化时降级：不拖垮宿主，只在控制台说明
           console.warn('[ai-group-chat] 侧边栏页面注册失败，请升级 DSH 或改用 panel.html', err)
+          try { register() } catch {}
         }
       },
     }
