@@ -7,7 +7,7 @@ DeepSeek Harness（DSH）插件：让多个大模型在同一话题里轮流发�
 ## 安装
 
 ```bash
-dsh plugin --profile web add github:793788ppp-create/ai-group-chat-skill
+dsh plugin --profile web add "github:793788ppp-create/ai-group-chat-skill#path:/plugin"
 ```
 
 （插件文件位于仓库 `plugin/` 目录；npm 发布后可用包名 `dsh-ai-group-chat` 安装。）

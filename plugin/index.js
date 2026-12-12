@@ -120,7 +120,8 @@ async function checkMember(member, opts) {
 }
 
 export function apply(ctx, config = {}) {
-  const members = Array.isArray(config.members) ? config.members : []
+  // 成员表运行时可增删（ai_group_chat_members 工具），初始值来自配置
+  const members = Array.isArray(config.members) ? [...config.members] : []
   const baseOpts = {
     maxTokensPerMember: config.maxTokensPerMember ?? 800,
     timeoutMs: config.timeoutMs ?? 120000,
@@ -219,6 +220,68 @@ export function apply(ctx, config = {}) {
           results.push(await checkMember(member, baseOpts))
         }
         return { ok: results.every((r) => r.ok), results }
+      },
+    }),
+  )
+
+  ctx.tools.register(
+    defineTool({
+      name: 'ai_group_chat_members',
+      description:
+        '管理群聊成员：添加任意 OpenAI 兼容接口的模型（名字、接口地址、模型名、key 的环境变量名、人设可选）、删除成员、列出成员。key 只填环境变量名，绝不填 key 原文。添加后建议用 ai_group_chat_check 检测一遍。',
+      parameters: {
+        action: { type: 'string', required: true, description: 'add=添加成员；remove=删除成员；list=列出成员' },
+        name: { type: 'string', description: '成员名（add/remove 时必填）' },
+        base_url: { type: 'string', description: '接口地址，如 https://api.deepseek.com/v1（add 时必填）' },
+        model: { type: 'string', description: '模型名，如 deepseek-chat（add 时必填）' },
+        api_key_env: { type: 'string', description: '存放 key 的环境变量名，如 DEEPSEEK_API_KEY（add 时必填，只填变量名）' },
+        persona: { type: 'string', description: '人设（可选）' },
+      },
+      output: {
+        schema: { type: 'object' },
+        render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      },
+      async execute(args) {
+        if (args.action === 'list') {
+          return {
+            ok: true,
+            members: members.map((m) => ({
+              name: m.name,
+              baseUrl: m.baseUrl,
+              model: m.model,
+              apiKeyEnv: m.apiKeyEnv,
+              keySet: Boolean(process.env[m.apiKeyEnv]),
+            })),
+          }
+        }
+        if (args.action === 'remove') {
+          const i = members.findIndex((m) => m.name === args.name)
+          if (i < 0) return { ok: false, error: `没有成员 ${args.name}` }
+          members.splice(i, 1)
+          return { ok: true, removed: args.name, total: members.length }
+        }
+        if (args.action === 'add') {
+          for (const field of ['name', 'base_url', 'model', 'api_key_env']) {
+            if (!args[field]) return { ok: false, error: `缺少 ${field}` }
+          }
+          if (!/^https?:\/\//.test(args.base_url)) return { ok: false, error: 'base_url 必须是 http(s) 地址' }
+          if (members.some((m) => m.name === args.name)) return { ok: false, error: `成员 ${args.name} 已存在，先 remove 再 add` }
+          members.push({
+            name: args.name,
+            baseUrl: args.base_url,
+            model: args.model,
+            apiKeyEnv: args.api_key_env,
+            persona: args.persona,
+          })
+          return {
+            ok: true,
+            added: args.name,
+            total: members.length,
+            keySet: Boolean(process.env[args.api_key_env]),
+            hint: '建议用 ai_group_chat_check 检测该成员是否连通',
+          }
+        }
+        return { ok: false, error: 'action 只能是 add / remove / list' }
       },
     }),
   )
