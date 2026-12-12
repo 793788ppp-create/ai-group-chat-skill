@@ -86,9 +86,15 @@ window.__ModuleLoader__.load({
         h('div', { style: S.card },
           h('div', { style: S.cardTitle }, '成员'),
           members.length
-            ? members.map((m, i) => h('div', { key: i, style: S.member },
-                h('span', null, `${m.name} · ${m.model}`),
-                h('button', { style: S.del, onClick: () => removeMember(i) }, '删除')))
+            ? h('table', { style: { width: '100%', borderCollapse: 'collapse', marginBottom: 16, fontSize: 13 } },
+                h('thead', null, h('tr', null,
+                  ['成员', '模型', '接口地址', ''].map((t, i) => h('th', { key: i, style: { textAlign: 'left', padding: '8px 6px', color: '#8a8a8a', borderBottom: '1px solid #e8e8e8' } }, t)))),
+                h('tbody', null, members.map((m, i) => h('tr', { key: i },
+                  h('td', { style: { padding: '9px 6px', borderBottom: '1px solid #f0f0f0', fontWeight: 600 } }, m.name),
+                  h('td', { style: { padding: '9px 6px', borderBottom: '1px solid #f0f0f0' } }, m.model),
+                  h('td', { style: { padding: '9px 6px', borderBottom: '1px solid #f0f0f0', color: '#666' } }, m.baseUrl),
+                  h('td', { style: { padding: '9px 6px', borderBottom: '1px solid #f0f0f0' } },
+                    h('button', { style: S.del, onClick: () => removeMember(i) }, '删除'))))))
             : h('p', { style: S.hint }, '还没有成员，在下面填好 API 添加第一位。'),
           h('div', { style: { ...S.row, marginTop: 0, marginBottom: 14 } },
             [['DeepSeek','https://api.deepseek.com/v1','deepseek-chat'],['千问','https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus'],['Kimi','https://api.moonshot.cn/v1','kimi-k2-turbo-preview']].map(([n,u,m]) =>
