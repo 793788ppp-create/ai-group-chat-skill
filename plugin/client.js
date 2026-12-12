@@ -21,11 +21,6 @@ window.__ModuleLoader__.load({
     const [budget, setBudget] = React.useState(() => localStorage.getItem('ai-group-chat-budget') || '0')
     const [enabled, setEnabled] = React.useState(() => localStorage.getItem('ai-group-chat-enabled') !== '0')
       const [form, setForm] = React.useState({ name: '', baseUrl: '', model: '', key: '' })
-      const [topic, setTopic] = React.useState('')
-      const [debate, setDebate] = React.useState(false)
-      const [showThinking, setShowThinking] = React.useState(false)
-      const [lines, setLines] = React.useState([])
-      const [busy, setBusy] = React.useState(false)
       const say = (text) => setLines((prev) => [...prev, text])
 
       const addMember = () => {
@@ -41,11 +36,11 @@ window.__ModuleLoader__.load({
       }
       const checkAll = async () => {
         if (!members.length) return say('⚠️ 还没有成员，先添加')
-        for (const m of members) {
+        await Promise.all(members.map(async (m) => {
           const t0 = Date.now()
           try {
             const r = await fetch(m.baseUrl + '/models', { headers: { Authorization: 'Bearer ' + m.key } })
-            if (!r.ok) { say(`✗ ${m.name} HTTP ${r.status}（401/403 多半是 key 问题）`); continue }
+            if (!r.ok) { say(`✗ ${m.name} HTTP ${r.status}（401/403 多半是 key 问题）`); return }
             const d = await r.json()
             const ids = (d.data || []).map((x) => x.id)
             let bal=''
@@ -62,42 +57,7 @@ window.__ModuleLoader__.load({
           } catch {
             say(`✗ ${m.name} 网络错误：可能是地址写错，或该厂商不允许浏览器直连（跨域），可改用对话里的检测工具`)
           }
-        }
-      }
-      const discuss = async () => {
-        if (!members.length) return say('⚠️ 还没有成员，先添加')
-        if (!topic.trim()) return say('⚠️ 先输入话题')
-        setBusy(true)
-        const prior = []
-        for (const m of members) {
-          const user = debate && prior.length
-            ? `话题：${topic}\n\n前面成员的发言：\n${prior.map((p) => `【${p.name}】${p.reply}`).join('\n\n')}\n\n请表态：同意哪点、反驳哪点，给出论据。`
-            : topic
-          try {
-            const r = await fetch(m.baseUrl + '/chat/completions', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + m.key },
-              body: JSON.stringify({
-                model: m.model,
-                messages: [
-                  { role: 'system', content: '直接回答，不要寒暄，不要复述问题，保持简洁。' },
-                  { role: 'user', content: user },
-                ],
-                max_tokens: 800,
-              }),
-            })
-            if (!r.ok) { say(`✗ ${m.name} 发言失败 HTTP ${r.status}，跳过`); continue }
-            const d = await r.json()
-            const msg = d.choices?.[0]?.message || {}
-            const reply = msg.content || ''
-            prior.push({ name: m.name, reply })
-            const think = msg.reasoning_content || msg.reasoning || msg.thinking || null
-            say(`【${m.name}】${showThinking ? `\n思考：${think || '这条没有思考过程（接口未返回）'}` : ''}\n${reply}`)
-          } catch {
-            say(`✗ ${m.name} 发言失败：网络错误或跨域限制，跳过，其他成员继续`)
-          }
-        }
-        setBusy(false)
+        }))
       }
 
       const S = {
@@ -130,6 +90,9 @@ window.__ModuleLoader__.load({
                 h('span', null, `${m.name} · ${m.model}`),
                 h('button', { style: S.del, onClick: () => removeMember(i) }, '删除')))
             : h('p', { style: S.hint }, '还没有成员，在下面填好 API 添加第一位。'),
+          h('div', { style: { ...S.row, marginTop: 0, marginBottom: 14 } },
+            [['DeepSeek','https://api.deepseek.com/v1','deepseek-chat'],['千问','https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus'],['Kimi','https://api.moonshot.cn/v1','kimi-k2-turbo-preview']].map(([n,u,m]) =>
+              h('button', { key: n, style: S.ghost, onClick: () => setForm({ ...form, name: n, baseUrl: u, model: m }) }, n))),
           h('div', { style: S.grid },
             field('name', '名字', '如 DeepSeek'),
             field('model', '模型名', '如 deepseek-chat'),
