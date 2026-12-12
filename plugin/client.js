@@ -61,7 +61,7 @@ window.__ModuleLoader__.load({
       }
 
       const S = {
-        page: { maxWidth: 720, margin: '0 auto', padding: '24px 20px', fontFamily: "-apple-system,'PingFang SC','Microsoft YaHei',system-ui,sans-serif", fontSize: 14, color: 'var(--dsw-alias-text-primary,#1a1a1a)' },
+        page: { maxWidth: 720, width: '100%', boxSizing: 'border-box', margin: '0 auto', padding: '24px 20px', fontFamily: "-apple-system,'PingFang SC','Microsoft YaHei',system-ui,sans-serif", fontSize: 14, color: 'var(--dsw-alias-text-primary,#1a1a1a)' },
         title: { fontSize: 20, fontWeight: 600, margin: '0 0 6px' },
         hint: { color: '#8a8a8a', fontSize: 13, margin: '0 0 20px' },
         card: { background: 'var(--dsw-alias-surface,#fff)', border: '1px solid var(--dsw-alias-border,#e8e8e8)', borderRadius: 14, padding: 20, marginBottom: 16 },
