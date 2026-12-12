@@ -93,9 +93,9 @@ window.__ModuleLoader__.load({
       const input = (key, placeholder, type) => h('input', {
         placeholder, type: type || 'text', value: form[key],
         onChange: (e) => setForm({ ...form, [key]: e.target.value }),
-        style: { margin: '4px 4px 4px 0', padding: 8 },
+        style: { margin: '4px 4px 4px 0', padding: '9px 12px', borderRadius: 10, border: '1px solid #5a3a2c', background: '#2b1f1a', color: '#f3e9dc' },
       })
-      return h('div', { style: { padding: 16, maxWidth: 900 } },
+      return h('div', { style: { padding: 24, maxWidth: 900, background: '#17110f', color: '#f3e9dc', borderRadius: 16, fontFamily: 'Georgia, Songti SC, serif' } },
         h('h2', null, 'AI 群聊'),
         h('p', null, '填 API 就能用；key 只存在你自己的浏览器里。'),
         h('h3', null, '成员'),
