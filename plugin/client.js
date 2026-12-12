@@ -130,7 +130,7 @@ window.__ModuleLoader__.load({
           // 左侧面板列表入口 + 主区页面
           ctx.slots.register(
             { name: 'sidebar.panellist', id: 'ai-group-chat', order: 20, label: 'AI 群聊' },
-            () => 'AI 群聊',
+            () => null,
           )
           ctx.slots.register({ name: 'main', key: 'ai-group-chat' }, Page)
           // 右侧栏标签页入口（部分版本侧边栏走这条）
@@ -138,7 +138,7 @@ window.__ModuleLoader__.load({
             ctx.sidebarRightTabs.register({
               id: 'ai-group-chat',
               kind: 'ai-group-chat',
-              title: () => 'AI 群聊',
+              title: () => null,
               keepMounted: true,
             })
             ctx.slots.register({ name: 'sidebar.right.pane.tab', key: 'ai-group-chat' }, Page)
