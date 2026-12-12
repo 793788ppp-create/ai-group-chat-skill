@@ -313,6 +313,4 @@ export function apply(ctx, config = {}) {
     }),
   )
 
-  // 人设预设：开箱即用的成员性格，添加成员时 persona 填预设名即可
-
 }
