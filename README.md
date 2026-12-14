@@ -7,7 +7,7 @@
 本仓库包含两部分：
 
 - **SKILL.md**：给 AI 助手看的工作手册（隐私告知、搭建流程、调度算法、成本口径、API 检测、失败分级、分期路线）。
-- **plugin/**：DeepSeek Harness（DSH）原生插件 `dsh-ai-group-chat`，已在 DSH 0.2.2-rc.5 真机验证可安装、可加载。装好后 DSH 侧边栏有「AI 群聊设置」入口，点开页面填 API 就能用，不用打字指挥；另有独立页面 `plugin/panel.html`，下载双击打开即可。页面为 DSH 风格、无头像图，报错逐成员提示不崩页。
+- **plugin/**：DeepSeek Harness（DSH）原生插件 `dsh-ai-group-chat`，已在 DSH 0.2.2-rc.5 真机验证可安装、可加载。装好后 DSH 侧边栏有「AI 群聊设置」入口，点开页面可填成员做浏览器直连测试；正式群聊在主对话用服务端工具（key 走环境变量），页面成员/预算/开关不影响服务端，「复制同步文本」只是复制一段文本粘贴到主对话；另有独立页面 `plugin/panel.html`，下载双击打开即可。页面为 DSH 风格、无头像图，报错逐成员提示不崩页。
 
 ## 插件工具
 
@@ -27,11 +27,13 @@
 
 ```bash
 dsh plugin --profile web add "github:793788ppp-create/ai-group-chat-skill#path:/plugin"
+# 桌面端把 web 换成 desktop；生产使用锁定具体 commit，不要跟 main 漂移：
+# dsh plugin --profile desktop add "github:793788ppp-create/ai-group-chat-skill@<commit>#path:/plugin"
 ```
 
 需要 Node.js 24.9+。成员与 API key 由使用者自己配置（见 `plugin/README.md`），本仓库不含任何 key。
 
-DSH 目前处于开发者预览阶段，没有官方插件市场；分发渠道为 npm / git / tarball，靠 GitHub 的 `dsh-plugin` topic 被发现，第三方商城（如 DSH Store）通过提交公开仓库地址收录。本插件等成熟后再上架。
+DSH 仍在快速迭代；已有第三方插件商店（如 dshmarket / DSH 插件商店）可发现插件，分发渠道还有 npm / git / tarball 与 GitHub `dsh-plugin` topic。本插件尚未上架商店。
 
 ## 用法示例
 
@@ -49,7 +51,9 @@ DSH 目前处于开发者预览阶段，没有官方插件市场；分发渠道�
 
 ## 状态
 
-v0.2.0：skill 手册 v2 + 插件三工具 + 侧边栏「AI 群聊设置」页面填 API（讨论在主对话），快捷填入国内三家、同步到对话、余额显示、预算熔断设置，已真机验证加载。差异化：工作手册、API 检测与余额、思考过程、流式发言、语音输入、群聊开关（可切回官方单聊）、预算熔断、纪要导出，轻量无依赖。人设与话题模板不预设，用户自己定。
+v0.3.0：适配 DeepSeek V4.1-Flash-1214（deepseek-flash 名不变）、engines.dsh/manifestVersion 声明、成员持久化、429 退避、预算估算兜底、发送前预估确认。已在 DSH 0.2.2-rc.5 真机验证加载；0.3.0 线已声明兼容范围但尚未真机实测。
+
+v0.2.0：skill 手册 v2 + 插件三工具 + 侧边栏「AI 群聊设置」页面填 API（讨论在主对话），快捷填入国内三家、同步到对话、余额显示、预算熔断设置，已真机验证加载。差异化：工作手册、API 检测与余额、思考过程、流式发言、语音输入、群聊开关（仅页面标记，不影响服务端）、预算熔断、纪要导出，轻量无依赖。人设与话题模板不预设，用户自己定。
 
 ## 风险说明（装前必读）
 

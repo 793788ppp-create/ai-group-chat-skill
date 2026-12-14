@@ -5,8 +5,39 @@
 // （OpenAI 兼容接口），收集各自回复与 token 用量，汇总返回给主持人。
 // key 只从环境变量读取，绝不写进仓库、日志或返回结果。
 
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { dirname, join } from 'node:path'
+
 export const name = 'ai-group-chat'
 export const inject = ['tools']
+
+// defineTool 在 DSH 运行时由 @deepseek-ai/dsh-tools 提供（ESM 动态 import，
+// 不能用 require——本包 type:module，require 会被静默吞掉导致导入不到）；
+// 无该依赖时（本地自检/mock 测试）退化为直接注册同名工具对象。
+let defineTool
+try {
+  ;({ defineTool } = await import('@deepseek-ai/dsh-tools'))
+} catch {
+  defineTool = (def) => def
+}
+
+// baseUrl 校验：默认只允许 https；http 仅限本机/内网（本地 Ollama 等）
+export function validateBaseUrl(u) {
+  let url
+  try { url = new URL(u) } catch { return 'base_url 不是合法 URL' }
+  if (url.protocol === 'https:') return null
+  if (url.protocol !== 'http:') return 'base_url 必须是 https 地址（本机/内网 http 除外）'
+  const h = url.hostname
+  const local = h === 'localhost' || h === '::1' || /^127\./.test(h) || /^192\.168\./.test(h) ||
+    /^10\./.test(h) || /^172\.(1[6-9]|2\d|3[01])\./.test(h)
+  return local ? null : 'base_url 默认只允许 https；http 仅限本机/内网地址'
+}
+
+// usage 缺失时的 token 估算兜底（保守：约 2 字符/token），标注 estimated，不冒充账单
+export function estimateTokens(text) {
+  return Math.max(1, Math.ceil(String(text ?? '').length / 2))
+}
 
 
 
@@ -34,6 +65,7 @@ async function callMember(member, topic, opts, priorReplies = []) {
   if (!apiKey) {
     return { member: member.name, ok: false, error: `环境变量 ${member.apiKeyEnv} 未设置` }
   }
+  for (let attempt = 0; ; attempt++) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), opts.timeoutMs)
   try {
@@ -50,6 +82,14 @@ async function callMember(member, topic, opts, priorReplies = []) {
       }),
       signal: controller.signal,
     })
+    if (res.status === 429 && attempt < 2) {
+      // 限流退避重试：优先 Retry-After（上限 10s），否则 1s/2s 指数退避
+      const ra = Number(res.headers?.get?.('retry-after'))
+      const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 10000) : 1000 * 2 ** attempt
+      clearTimeout(timer)
+      await new Promise((r) => setTimeout(r, wait))
+      continue
+    }
     if (!res.ok) {
       // 只报状态码，不回显响应体，避免带出敏感信息
       return { member: member.name, ok: false, error: `HTTP ${res.status}` }
@@ -61,7 +101,7 @@ async function callMember(member, topic, opts, priorReplies = []) {
       ok: true,
       model: member.model,
       reply: msg.content ?? '',
-      usage: data.usage ?? null, // 厂商返回的 usage；无则为 null，不估算冒充
+      usage: data.usage ?? { total_tokens: estimateTokens(userContent) + estimateTokens(msg.content ?? ''), estimated: true }, // 厂商不返回 usage 时估算兜底并标注，保证预算熔断能触发
     }
     if (opts.showThinking) {
       // 各厂商字段不一：reasoning_content（DeepSeek/千问等）、reasoning、thinking
@@ -74,6 +114,7 @@ async function callMember(member, topic, opts, priorReplies = []) {
     return { member: member.name, ok: false, error: err.name === 'AbortError' ? '超时' : '网络错误' }
   } finally {
     clearTimeout(timer)
+  }
   }
 }
 
@@ -114,7 +155,7 @@ async function checkMember(member, opts) {
     }
     if (!modelOk) result.error = `模型 ${member.model} 不在该账号可用列表里`
     // 2) 余额（仅已知支持的厂商；失败不影响连通结论）
-    const bal = BALANCE_ENDPOINTS.find((b) => base.includes(b.match))
+    const bal = BALANCE_ENDPOINTS.find((b) => { try { return new URL(base).hostname === b.match } catch { return false } })
     if (bal) {
       try {
         const bres = await fetch(`${base}${bal.path}`, { headers, signal: controller.signal })
@@ -134,22 +175,31 @@ async function checkMember(member, opts) {
 }
 
 export function apply(ctx, config = {}) {
-  // 成员表运行时可增删（ai_group_chat_members 工具），初始值来自配置
-  const members = Array.isArray(config.members) ? [...config.members] : []
+  // 成员持久化：运行时增删写入配置文件（只存环境变量名，绝不存 key 原文），重启不丢。
+  // 文件存在时以文件为准，否则用配置初始值。config.membersFile 可改路径，设为 null 关闭持久化。
+  const membersFile = config.membersFile === null ? null
+    : (config.membersFile ?? join(homedir(), '.dsh', 'ai-group-chat-members.json'))
+  let members = Array.isArray(config.members) ? [...config.members] : []
+  if (membersFile) {
+    try {
+      const saved = JSON.parse(readFileSync(membersFile, 'utf8'))
+      if (Array.isArray(saved)) members = saved
+    } catch { /* 文件不存在/损坏：用配置初始值 */ }
+  }
+  const persist = () => {
+    if (!membersFile) return true
+    try {
+      mkdirSync(dirname(membersFile), { recursive: true })
+      writeFileSync(membersFile, JSON.stringify(members, null, 2), { mode: 0o600 })
+      return true
+    } catch { return false }
+  }
   const baseOpts = {
     maxTokensPerMember: config.maxTokensPerMember ?? 800,
     timeoutMs: config.timeoutMs ?? 120000,
     showThinking: config.showThinking ?? false,
   }
 
-  // defineTool 在 DSH 运行时由 @deepseek-ai/dsh-tools 提供；
-  // 无该依赖时（本地自检）退化为直接注册同名工具对象。
-  let defineTool
-  try {
-    ;({ defineTool } = require('@deepseek-ai/dsh-tools'))
-  } catch {
-    defineTool = (def) => def
-  }
 
   ctx.tools.register(
     defineTool({
@@ -181,11 +231,15 @@ export function apply(ctx, config = {}) {
         },
         budget_tokens: {
           type: 'number',
-          description: '预算熔断：本轮累计 token 达到此数立即停止后续发言（按厂商返回 usage 计；不填不限）',
+          description: '预算熔断：本轮累计 token 达到此数立即停止后续发言（厂商返回 usage 优先，缺失时估算兜底；不填不限）',
+        },
+        confirmed: {
+          type: 'boolean',
+          description: '预估超过默认上限（9 次调用/20000 token）时，用户已确认才填 true',
         },
       },
       output: {
-        schema: { type: 'object' },
+        schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       },
       async execute(args) {
@@ -198,6 +252,16 @@ export function apply(ctx, config = {}) {
         const opts = { ...baseOpts, showThinking: args.show_thinking ?? baseOpts.showThinking }
         const mode = args.mode === 'debate' ? 'debate' : 'roundtable'
         const rounds = mode === 'debate' ? Math.min(Math.max(args.rounds ?? 1, 1), 3) : 1
+        // 发送前预估：辩论模式输入随成员数×轮数超线性增长（带前面所有回复）
+        const N = selected.length, M = opts.maxTokensPerMember
+        const calls = N * rounds
+        const estInput = calls * estimateTokens(args.topic) +
+          (mode === 'debate' ? M * (N * (N - 1) / 2) * rounds + M * N * N * (rounds * (rounds - 1) / 2) : 0)
+        const estimate = { calls, estInputTokens: estInput, estOutputTokensMax: calls * M, estTotalTokensMax: estInput + calls * M }
+        if ((calls > 9 || estimate.estTotalTokensMax > 20000) && !args.confirmed) {
+          return { ok: false, needsConfirmation: true, estimate,
+            error: `预估 ${calls} 次调用、token 上限约 ${estimate.estTotalTokensMax}，超过默认上限（9 次/20000 token）。请先把预估报给用户确认，确认后带 confirmed=true 再调用。` }
+        }
         const results = []
         for (let round = 1; round <= rounds; round++) {
           for (const member of selected) {
@@ -214,7 +278,7 @@ export function apply(ctx, config = {}) {
             }
           }
         }
-        return { ok: true, topic: args.topic, mode, results, summary: args.summary === false ? undefined : toMarkdown(args.topic, results) }
+        return { ok: true, topic: args.topic, mode, estimate, results, summary: args.summary === false ? undefined : toMarkdown(args.topic, results), summaryNote: '纪要为各成员回复拼接；共识与分歧请主持人读 results 后自行总结' }
       },
     }),
   )
@@ -232,7 +296,7 @@ export function apply(ctx, config = {}) {
         },
       },
       output: {
-        schema: { type: 'object' },
+        schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       },
       async execute(args) {
@@ -258,12 +322,12 @@ export function apply(ctx, config = {}) {
         action: { type: 'string', required: true, description: 'add=添加成员；remove=删除成员；list=列出成员' },
         name: { type: 'string', description: '成员名（add/remove 时必填）' },
         base_url: { type: 'string', description: '接口地址，如 https://api.deepseek.com/v1（add 时必填）' },
-        model: { type: 'string', description: '模型名，如 deepseek-chat（add 时必填）' },
+        model: { type: 'string', description: '模型名，如 deepseek-flash（add 时必填）' },
         api_key_env: { type: 'string', description: '存放 key 的环境变量名，如 DEEPSEEK_API_KEY（add 时必填，只填变量名）' },
         persona: { type: 'string', description: '人设（可选）：用户自己写，不预设、不强加' },
       },
       output: {
-        schema: { type: 'object' },
+        schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
       },
       async execute(args) {
@@ -283,13 +347,14 @@ export function apply(ctx, config = {}) {
           const i = members.findIndex((m) => m.name === args.name)
           if (i < 0) return { ok: false, error: `没有成员 ${args.name}` }
           members.splice(i, 1)
-          return { ok: true, removed: args.name, total: members.length }
+          return { ok: true, removed: args.name, total: members.length, persisted: persist() }
         }
         if (args.action === 'add') {
           for (const field of ['name', 'base_url', 'model', 'api_key_env']) {
             if (!args[field]) return { ok: false, error: `缺少 ${field}` }
           }
-          if (!/^https?:\/\//.test(args.base_url)) return { ok: false, error: 'base_url 必须是 http(s) 地址' }
+          const urlErr = validateBaseUrl(args.base_url)
+          if (urlErr) return { ok: false, error: urlErr }
           if (members.some((m) => m.name === args.name)) return { ok: false, error: `成员 ${args.name} 已存在，先 remove 再 add` }
           members.push({
             name: args.name,
@@ -303,6 +368,7 @@ export function apply(ctx, config = {}) {
             added: args.name,
             total: members.length,
             keySet: Boolean(process.env[args.api_key_env]),
+            persisted: persist(),
             hint: '建议用 ai_group_chat_check 检测该成员是否连通',
           }
         }

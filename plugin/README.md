@@ -33,7 +33,7 @@ dsh plugin --profile web update dsh-ai-group-chat
         members:
           - name: DeepSeek
             baseUrl: https://api.deepseek.com/v1
-            model: deepseek-chat
+            model: deepseek-flash
             apiKeyEnv: DEEPSEEK_API_KEY
         maxTokensPerMember: 800
         timeoutMs: 120000
@@ -44,7 +44,7 @@ dsh plugin --profile web update dsh-ai-group-chat
 
 ## 页面
 
-装好插件后，DSH 侧边栏出现「AI 群聊设置」入口，点开是现成页面：填名字、接口地址、模型名、API key 添加成员，并行检测连通，输入话题开始讨论（辩论模式、思考过程开关都在页面上）。key 只存在本机浏览器。报错逐成员提示：key 错、模型不存在、跨域限制分别说明，单成员失败不影响其他人。
+装好插件后，DSH 侧边栏出现「AI 群聊设置」入口，点开是现成页面：填名字、接口地址、模型名、API key 添加成员，并行检测连通，输入话题开始讨论（辩论模式、思考过程开关都在页面上）。页面 key 明文存本机浏览器，仅用于浏览器直连测试，不参与服务端工具调用（服务端只读环境变量）；页面成员/预算/开关不影响服务端，「复制同步文本」只是复制文本粘贴到主对话。报错逐成员提示：key 错、模型不存在、跨域限制分别说明，单成员失败不影响其他人。
 
 不想装插件也可以直接打开本目录的 `panel.html`，同一个页面，下载双击即可。
 
@@ -62,6 +62,8 @@ dsh plugin --profile web update dsh-ai-group-chat
 - key 只填环境变量名，绝不填原文；报错不回显响应体，避免带出敏感信息。
 
 ## 状态
+
+v0.3.0：适配 DeepSeek V4.1-Flash-1214、成员持久化（~/.dsh/ai-group-chat-members.json）、429 退避、预算估算兜底、预估确认、engines.dsh 声明（0.3.0 线未真机实测）。
 
 v0.2.0：三工具 + 侧边栏「AI 群聊设置」页面填 API（讨论在主对话），快捷填入国内三家、同步到对话、余额显示、预算熔断设置已真机验证加载。人设用户自己写，不预设；纪要可开关；预算熔断按 token 上限自动停。
 

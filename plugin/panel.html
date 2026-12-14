@@ -63,9 +63,9 @@ label.chk input{width:20px;height:20px}
 <div class="chips" id="chips"></div>
 <div class="fields">
 <div class="field"><label for="mName">名字</label><input id="mName" placeholder="如 DeepSeek"></div>
-<div class="field"><label for="mModel">模型名</label><input id="mModel" placeholder="如 deepseek-chat"></div>
+<div class="field"><label for="mModel">模型名</label><input id="mModel" placeholder="如 deepseek-flash"></div>
 <div class="field"><label for="mBase">接口地址</label><input id="mBase" placeholder="https://api.deepseek.com/v1"></div>
-<div class="field"><label for="mKey">API key</label>
+<div class="field"><label for="mKey">API key（仅浏览器直连测试，明文存本机）</label>
 <div class="keywrap"><input id="mKey" type="password" placeholder="粘贴 key">
 <button type="button" class="eye" id="eyeBtn" onclick="toggleKey()" aria-label="显示或隐藏 key">显示</button></div></div>
 </div>
@@ -88,7 +88,7 @@ const PALETTE=['#4d6bfe','#16a34a','#d97706','#7c3aed','#db2777','#0891b2']
 const colorOf=n=>PALETTE[[...String(n)].reduce((a,c)=>a+c.charCodeAt(0),0)%PALETTE.length]
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const avatar=n=>`<span class="avatar" style="--mc:${colorOf(n)}">${esc([...String(n)][0]||'?')}</span>`
-const SHORTCUTS=[['DeepSeek','https://api.deepseek.com/v1','deepseek-chat'],['千问','https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus'],['Kimi','https://api.moonshot.cn/v1','kimi-k2-turbo-preview']]
+const SHORTCUTS=[['DeepSeek','https://api.deepseek.com/v1','deepseek-flash'],['千问','https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus'],['Kimi','https://api.moonshot.cn/v1','kimi-k2-turbo-preview']]
 const EXAMPLES=['让它们讨论要不要读研','本地跑模型还是用云端 API，哪个划算','帮我想三个副业点子并互相挑毛病']
 const store={get members(){try{return JSON.parse(localStorage.getItem('ai-group-chat-members')||'[]')}catch{return[]}},
 set members(v){localStorage.setItem('ai-group-chat-members',JSON.stringify(v))}}

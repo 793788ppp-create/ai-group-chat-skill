@@ -11,10 +11,12 @@
         "slots",
         "sidebarRightTabs"
       ]
-    }
+    },
+    "manifestVersion": 1
   },
   "engines": {
-    "node": "^22.19.0 || >=24.0.0"
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.2-rc.5 <0.3.0-0 || >=0.3.0-rc.1 <0.4.0-0"
   },
   "files": [
     "index.js",
@@ -34,9 +36,12 @@
   "main": "index.js",
   "name": "dsh-ai-group-chat",
   "type": "module",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js"
+  },
+  "scripts": {
+    "test": "node --test test/smoke.test.mjs"
   }
 }

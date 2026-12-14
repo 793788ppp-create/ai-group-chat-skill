@@ -1,6 +1,6 @@
 // dsh-ai-group-chat 浏览器侧：侧边栏入口 + 群聊设置页面
 // 由 Happy 与 AI 助手奶蛙共同整理。MIT License。
-// 页面里填 API 即可用；key 只存本机浏览器 localStorage，不上传。
+// 页面 key 明文存本机浏览器 localStorage，仅用于浏览器直连测试，不参与服务端工具调用（服务端只读环境变量）。
 // 讨论在主对话进行，本页只做成员配置/检测/预算/开关。
 // 报错处理：单成员失败只标记该成员，不拖垮整页；注册失败降级为控制台警告。
 window.__ModuleLoader__.load({
@@ -12,10 +12,12 @@ window.__ModuleLoader__.load({
     const PALETTE = ['#4d6bfe', '#16a34a', '#d97706', '#7c3aed', '#db2777', '#0891b2']
     const colorOf = (n) => PALETTE[[...String(n)].reduce((a, c) => a + c.charCodeAt(0), 0) % PALETTE.length]
     const SHORTCUTS = [
-      ['DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-chat'],
+      ['DeepSeek', 'https://api.deepseek.com/v1', 'deepseek-flash'],
       ['千问', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-plus'],
       ['Kimi', 'https://api.moonshot.cn/v1', 'kimi-k2-turbo-preview'],
     ]
+    const ENV_NAMES = { '千问': 'DASHSCOPE_API_KEY', '豆包': 'ARK_API_KEY', 'DeepSeek': 'DEEPSEEK_API_KEY', 'Kimi': 'MOONSHOT_API_KEY' }
+    const envNameOf = (m, i) => ENV_NAMES[m.name] || (/^[A-Za-z][A-Za-z0-9]*$/.test(m.name) ? m.name.toUpperCase() + '_API_KEY' : 'MEMBER_' + (i + 1) + '_API_KEY')
     const EXAMPLES = ['让几个模型讨论要不要读研', '让它们辩论：本地跑模型还是用云端 API']
 
     function loadMembers() {
@@ -172,29 +174,29 @@ window.__ModuleLoader__.load({
               h('button', { key: n, style: S.chip, onClick: () => setForm({ ...form, name: n, baseUrl: u, model: m }) }, n))),
           h('div', { style: S.grid },
             field('name', '名字', '如 DeepSeek', 'text', nameRef),
-            field('model', '模型名', '如 deepseek-chat'),
+            field('model', '模型名', '如 deepseek-flash'),
             field('baseUrl', '接口地址', 'https://api.deepseek.com/v1'),
-            field('key', 'API key', '粘贴 key', 'password')),
+            field('key', 'API key（仅浏览器直连测试）', '粘贴 key，明文存本机浏览器', 'password')),
           h('button', { style: S.primary, onClick: addMember }, '添加成员'),
           h('div', { style: S.row },
             h('button', { style: S.ghost, onClick: checkAll }, '检测 API'),
             h('button', { style: S.ghost, onClick: () => {
-              const text = '请把这些成员同步到群聊（key 用环境变量名占位，我稍后设置）：\n' + members.map(m => `- ${m.name} ${m.baseUrl} ${m.model} 环境变量 ${m.name.toUpperCase().replace(/[^A-Z0-9]/g, '_')}_API_KEY`).join('\n')
+              const text = '请把这些成员同步到群聊（key 用环境变量名占位，我稍后设置）：\n' + members.map((m, i) => `- ${m.name} ${m.baseUrl} ${m.model} 环境变量 ${envNameOf(m, i)}`).join('\n')
               navigator.clipboard?.writeText(text); say('✓ 同步文本已复制，粘贴到主对话发给 AI 即可', 'ok')
-            } }, '同步到对话'),
+            } }, '复制同步文本'),
             h('button', { style: S.ghost, onClick: () => { if (window.confirm('确定清理全部成员和 API key？此操作不可恢复')) { setMembers([]); saveMembers([]); say('已清理全部 API') } } }, '清理 API'))),
         h('div', { style: S.card },
           h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: 6, minHeight: 44, fontSize: 13 } },
             h('input', { type: 'checkbox', style: { width: 20, height: 20 }, checked: enabled, onChange: (e) => { setEnabled(e.target.checked); localStorage.setItem('ai-group-chat-enabled', e.target.checked ? '1' : '0') } }),
-            ' 群聊模式（关掉切回官方单聊）'),
-          h('p', { style: { ...S.hint, margin: '8px 0 0' } }, enabled ? '填好成员后，回到主对话说「让几个模型讨论一下」即可开始群聊。示例话题：' : '群聊已关闭，主对话是官方单聊模式。'),
+            ' 群聊模式（仅本页标记，不影响服务端工具/主对话）'),
+          h('p', { style: { ...S.hint, margin: '8px 0 0' } }, enabled ? '填好成员后，回到主对话说「让几个模型讨论一下」即可开始群聊。示例话题：' : '本页标记为关闭；服务端工具不受此开关影响，要停用成员请在主对话里说。'),
           enabled ? h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 } },
             EXAMPLES.map((t) => h('button', {
               key: t, style: S.chip,
               onClick: () => { navigator.clipboard?.writeText(t); say(`✓ 示例已复制，粘贴到主对话发送：${t}`) },
             }, t))) : null),
         h('div', { style: S.card },
-          h('div', { style: S.cardTitle }, '预算熔断'),
+          h('div', { style: S.cardTitle }, '预算熔断（仅本页记录，服务端以 budget_tokens 参数为准）'),
           h('div', { style: S.field },
             h('label', { style: S.label }, '单次讨论 token 上限（0 = 不限，到了自动停）'),
             h('input', { style: S.input, type: 'number', value: budget, onChange: (e) => { setBudget(e.target.value); localStorage.setItem('ai-group-chat-budget', e.target.value) } }))),

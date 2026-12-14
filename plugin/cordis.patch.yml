@@ -6,7 +6,7 @@
         # members:
         #   - name: DeepSeek
         #     baseUrl: https://api.deepseek.com/v1
-        #     model: deepseek-chat
+        #     model: deepseek-flash
         #     apiKeyEnv: DEEPSEEK_API_KEY
         #   - name: 千问
         #     baseUrl: https://dashscope.aliyuncs.com/compatible-mode/v1
