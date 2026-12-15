@@ -35,33 +35,41 @@ dsh plugin --profile web update dsh-ai-group-chat
             baseUrl: https://api.deepseek.com/v1
             model: deepseek-flash
             apiKeyEnv: DEEPSEEK_API_KEY
+            enabled: true        # 可选，默认 true；false = 停用（发言/检测都跳过）
         maxTokensPerMember: 800
         timeoutMs: 120000
         showThinking: false
+        monthlyBudgetTokens: 0   # 月度 token 上限，0/未设 = 不限；超限拒绝新调用
+        contextMaxPrior: 6       # 喂给后发言者的历史最多保留最近几条（默认 6）
+        contextMaxCharsPerReply: 2000  # 单条历史发言最多喂多少字（默认 2000）
 ```
 
 成员接口需为 OpenAI 兼容的 `/chat/completions`。
 
 ## 页面
 
-装好插件后，DSH 侧边栏出现「AI 群聊设置」入口，点开是现成页面：填名字、接口地址、模型名、API key 添加成员，并行检测连通，输入话题开始讨论（辩论模式、思考过程开关都在页面上）。页面 key 明文存本机浏览器，仅用于浏览器直连测试，不参与服务端工具调用（服务端只读环境变量）；页面成员/预算/开关不影响服务端，「复制同步文本」只是复制文本粘贴到主对话。报错逐成员提示：key 错、模型不存在、跨域限制分别说明，单成员失败不影响其他人。
+装好插件后，DSH 侧边栏出现「AI 群聊设置」入口，点开是现成页面：填名字、接口地址、模型名、API key 添加成员，并行检测连通，输入话题开始讨论（辩论模式、思考过程开关都在页面上）。页面 key 明文存本机浏览器，仅用于浏览器直连测试，不参与服务端工具调用（服务端只读环境变量）；页面成员/预算/开关不影响服务端，「复制同步文本」只是复制文本粘贴到主对话。**页面上每位成员的「启用」开关仅为本页本地标记**（影响本页检测、同步文本会带停用标注），页面无法直接读写服务端成员状态；**服务端启停请在主对话用 `ai_group_chat_members` 工具的 `enable`/`disable`**。报错逐成员提示：key 错、模型不存在、跨域限制分别说明，单成员失败不影响其他人。
 
 不想装插件也可以直接打开本目录的 `panel.html`，同一个页面，下载双击即可。
 
 ## 工具
 
-- `ai_group_chat(topic, only?, show_thinking?, mode?, rounds?, budget_tokens?, summary?)` — 依次让成员发言，返回各自回复与厂商 usage。`only` 指定出场成员；`show_thinking` 附带思考过程（厂商接口返回时才有，不返回的如实标注）；`mode=debate` 时后发言者看得到前面发言并表态反驳，`rounds` 轮数默认 1、上限 3。
-- `ai_group_chat_check(only?)` — API 检测：key 是否设置、接口连通性与延迟、模型名是否真实存在；DeepSeek/Kimi 额外查余额，其余厂商如实标注无余额接口。只检测不发言，不产生对话费用。
-- `ai_group_chat_members(action, ...)` — 成员管理：`add` 添加任意模型（名字、接口地址、模型名、key 环境变量名、人设可选）、`remove` 删除、`list` 列出并显示 key 是否设置。
+- `ai_group_chat(topic, only?, show_thinking?, mode?, rounds?, budget_tokens?, monthly_budget_tokens?, context_max_prior?, context_max_chars_per_reply?, summary?, confirmed?)` — 依次让成员发言，返回各自回复与厂商 usage，并带本次实际发言名单 `members` 与成本预估 `estimate`。`only` 指定出场成员、**数组顺序即发言顺序**；不传 `only` = 全部启用成员；**传空数组直接报错、零调用，绝不变全员；名字写错（查不到）报错并列出查不到谁，不静默丢弃；指定已停用成员报错提示已停用**。`show_thinking` 附带思考过程（厂商接口返回时才有，不返回的如实标注）。模式 `mode`：`roundtable` 圆桌（默认，后发言者看得到前面发言接着聊）、`debate` 辩论（表态反驳，`rounds` 默认 1、上限 3）、`independent` 独立回答（每位成员只看到话题、互不可见）、`review` 交叉审查（第一轮独立回答，第二轮每位成员看其他成员的回答指出错误/补充，返回两轮结果并标注 `round`）；传未知模式报错并列出可用模式。喂给后发言者的历史有上限：只保留话题 + 最近 N 条完整发言（`context_max_prior`，默认 6），更早的省略并插入「[更早的 X 条发言已省略，可查原始记录]」，单条过长截断并标注，返回里 `contextTruncated` 标注是否发生截断。
+- `ai_group_chat_stop(reason?)` — 停止正在进行的讨论：写停止标记（内存 + `~/.dsh/ai-group-chat-stop.json`，带讨论 id/时间戳防串话），讨论在下一位成员发言前命中后不再发起新调用，已发言内容正常返回并标注 `stopped=true` 与「已按要求停止」。新讨论开始时自动清除旧标记，不会误停下一次。
+- `ai_group_chat_check(only?)` — API 检测：key 是否设置、接口连通性与延迟、模型名是否真实存在；DeepSeek/Kimi 额外查余额，其余厂商如实标注无余额接口。只检测不发言，不产生对话费用。`only` 规则与 `ai_group_chat` 相同：不传 = 全部启用成员（停用成员跳过），空数组/不存在/已停用都报错列名、零检测。
+- `ai_group_chat_members(action, ...)` — 成员管理：`add` 添加任意模型（名字、接口地址、模型名、key 环境变量名、人设可选、`enabled` 可选默认 true）、`remove` 删除、`enable`/`disable` 启用/停用成员、`list` 列出并显示启用状态与 key 是否设置。停用成员发言与检测时都跳过；旧成员数据无 `enabled` 字段视为启用。
 
 ## 注意
 
 - 话题内容会分别发给每位出场成员背后的厂商，敏感内容先提醒用户。
-- 每位成员发言都真实计费；用量以厂商返回为准，本插件不估算冒充账单。
+- 每位成员发言都真实计费；用量以厂商返回为准，本插件不估算冒充账单（厂商不返回 usage 时估算兜底并标注 `estimated`，仅为保证熔断能触发）。
+- **月度预算熔断**：跨次累计用量存 `~/.dsh/ai-group-chat-usage.json`（按 `YYYY-MM` 分桶，记录每成员与总 token）。配置 `monthlyBudgetTokens`（或单次参数 `monthly_budget_tokens`）设月度上限，0/未设 = 不限；调用前检查「本月已用量 + 本次预估」是否超限，超限拒绝新调用并说明已用/上限；每次真实调用后把实际 usage 累计进去。单次 `budget_tokens` 熔断保留。用量文件损坏时自动备份（`.corrupt-时间戳`）重建并在返回中提示，不会崩。
 - 串行发言防限流，单成员超时/失败不阻塞其他成员。
 - key 只填环境变量名，绝不填原文；报错不回显响应体，避免带出敏感信息。
 
 ## 状态
+
+v0.4.0：only 空数组/不存在/已停用成员明确报错零调用、only 顺序即发言顺序、成员启停（enable/disable）、`ai_group_chat_stop` 停止工具、independent/review 新模式、月度预算熔断（~/.dsh/ai-group-chat-usage.json）、圆桌/辩论上下文上限截断、返回带发言名单与成本预估（本地 mock 测试通过，未真机实测、未发布）。
 
 v0.3.0：适配 DeepSeek V4.1-Flash-1214、成员持久化（~/.dsh/ai-group-chat-members.json）、429 退避、预算估算兜底、预估确认、engines.dsh 声明（0.3.0 线未真机实测）。
 

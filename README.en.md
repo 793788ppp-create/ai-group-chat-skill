@@ -4,14 +4,22 @@ A work manual + DSH plugin for running a real multi-model AI group chat, co-crea
 
 ## What it is
 
-- **SKILL.md** — a manual for AI assistants: disclosure (privacy/cost/keys), build flow, scheduling, cost accounting, API health checks, failure grading, pitfalls.
+- **SKILL.md** — the core manual for AI assistants: non-negotiable rules, intent trigger table, hosting norms, discussion modes, cost essentials. Details live in `references/`.
+- **references/** — nine chapters: hosting, discussion modes, scheduling, cost control, context, privacy/keys, troubleshooting, self-hosted deployment, provider adaptation.
+- **evals/** — behavior evaluation set (scenarios + expected behavior + manual steps; plugin behavior via mock tests, zero real requests), plus an offline doc-consistency check (`node evals/check-docs.mjs`).
 - **plugin/** — a DeepSeek Harness (DSH) plugin: fill in APIs in the sidebar settings page, discuss in the main conversation.
 
-## Features
+## Features (v0.4.0)
 
-- Real multi-vendor APIs (any OpenAI-compatible model), not role-play
-- Sidebar "AI Group Chat Settings" page: quick-fill for DeepSeek/Qwen/Kimi, member table, parallel API check with balance display, budget circuit breaker, group-chat on/off switch (fall back to official single chat), sync-to-conversation
-- Main-conversation tools: discuss (debate mode, thinking-process toggle, budget cap, optional Markdown minutes), API check, member management
+- Real multi-vendor APIs (any OpenAI-compatible model), not role-play; simulated discussion means zero real API calls and is always labelled as simulated
+- Four server tools: `ai_group_chat` (discuss), `ai_group_chat_check` (API health check), `ai_group_chat_members` (member management incl. enable/disable), `ai_group_chat_stop` (stop: no new calls, spoken part returned and marked stopped)
+- Seven discussion modes: independent / roundtable / debate / review are native to the plugin; expert consultation, anonymous review, and consensus decision are orchestrated by the host via targeted `only` calls. Recommended default: independent answers + cross-review + host summary
+- Precise participant control: `only` order is speaking order; empty `only` errors with zero calls; unknown or disabled members error by name (never silently substituted); omitting `only` means all enabled members, with the actual roster and cost estimate returned
+- Cost honesty: debates grow super-linearly (8 members × 3 rounds ≈ 240k tokens total at an 800-token reply cap, per the documented formula the plugin also uses); more than 3 participants requires an estimate and user confirmation before starting
+- Monthly budget circuit breaker, actually enforced: usage is bucketed by month in `~/.dsh/ai-group-chat-usage.json`; exceeding the monthly token cap rejects new calls (cap 0 = unlimited)
+- Member enable/disable (`enabled`) is server-side state, aligned with the settings page switch; disabled members are skipped in both speaking and checks
+- Context cap for debate/roundtable (topic + recent full messages + truncation notice); original records remain available for verification
+- Sidebar "AI Group Chat Settings" page: quick-fill for DeepSeek/Qwen/Kimi, member table, parallel API check with balance display (a passing check means "endpoint reachable / model exists" — only a real reply counts as connected)
 - Streaming replies, voice input (standalone page), zero dependencies
 
 ## Install
@@ -20,13 +28,13 @@ A work manual + DSH plugin for running a real multi-model AI group chat, co-crea
 dsh plugin --profile web add "github:793788ppp-create/ai-group-chat-skill#path:/plugin"
 ```
 
-Requires DSH 0.2.2-rc.5+. Pin a specific commit for production; do not track main.
+Requires DSH 0.2.2-rc.5+. Pin a specific commit for production; do not track main. See `plugin/README.md` for the current on-device verification status of v0.4.0 behavior.
 
 ## Risks (read before installing)
 
 - Page keys are stored in browser localStorage in plain text — use quota-limited keys only. Server tools read keys from environment variables only.
-- Topics are sent to every participating vendor. Keep sensitive content out.
-- Debate mode multiplies calls (members × rounds). Set a budget cap; usage accounting varies by vendor and may underestimate.
+- Topics are sent to every participating vendor. Sensitive material (unpublished papers, personal data) requires explicit user confirmation before sending.
+- Debate mode multiplies calls (members × rounds) with super-linear input growth. Set a monthly token cap; cap 0 means the breaker never triggers.
 - panel.html calls vendors directly from the browser and may hit CORS. Never disable browser security to work around it; use the plugin (server-side) for real use.
 
 ## License

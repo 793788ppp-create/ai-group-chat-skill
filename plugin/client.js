@@ -2,6 +2,8 @@
 // 由 Happy 与 AI 助手奶蛙共同整理。MIT License。
 // 页面 key 明文存本机浏览器 localStorage，仅用于浏览器直连测试，不参与服务端工具调用（服务端只读环境变量）。
 // 讨论在主对话进行，本页只做成员配置/检测/预算/开关。
+// 本页无法直接读写服务端成员状态：每位成员的启用开关仅为本页本地标记（影响本页检测），
+// 服务端启停请在主对话用 ai_group_chat_members 工具的 enable/disable。
 // 报错处理：单成员失败只标记该成员，不拖垮整页；注册失败降级为控制台警告。
 window.__ModuleLoader__.load({
   id: 'dsh-ai-group-chat',
@@ -66,7 +68,7 @@ window.__ModuleLoader__.load({
 
       const addMember = () => {
         if (!form.name || !form.baseUrl || !form.model || !form.key) return say('⚠️ 四项都要填：名字、接口地址、模型名、API key', 'bad')
-        const next = [...members, { ...form, baseUrl: form.baseUrl.replace(/\/$/, '') }]
+        const next = [...members, { ...form, baseUrl: form.baseUrl.replace(/\/$/, ''), enabled: true }]
         setMembers(next); saveMembers(next)
         setForm({ name: '', baseUrl: '', model: '', key: '' })
         say(`✓ 已添加成员 ${form.name}，建议点「检测 API」验一遍`, 'ok', form.name)
@@ -74,6 +76,15 @@ window.__ModuleLoader__.load({
       const removeMember = (i) => {
         const next = members.filter((_, j) => j !== i)
         setMembers(next); saveMembers(next)
+      }
+      // 启用开关仅本页本地标记（旧数据无 enabled 视为启用），不写服务端；
+      // 服务端启停请在主对话用成员工具 enable/disable，同步文本会带上停用标记方便转达。
+      const toggleMember = (i) => {
+        const next = members.map((m, j) => (j === i ? { ...m, enabled: m.enabled === false } : m))
+        setMembers(next); saveMembers(next)
+        say(next[i].enabled
+          ? `✓ ${next[i].name} 已在本页标记为启用（仅本页；服务端启停请在主对话用成员工具 enable）`
+          : `✓ ${next[i].name} 已在本页标记为停用（仅本页，本页检测将跳过；服务端停用请在主对话用成员工具 disable）`)
       }
       const checkOne = async (m) => {
         setChecking((p) => ({ ...p, [m.name]: true }))
@@ -104,7 +115,9 @@ window.__ModuleLoader__.load({
       }
       const checkAll = async () => {
         if (!members.length) return say('⚠️ 还没有成员，先添加', 'bad')
-        await Promise.all(members.map(checkOne)) // 并行检测，谁先回来谁先报
+        const active = members.filter((m) => m.enabled !== false) // 本页标记停用的跳过检测
+        if (!active.length) return say('⚠️ 成员在本页全部标记为停用，先勾选启用再检测', 'bad')
+        await Promise.all(active.map(checkOne)) // 并行检测，谁先回来谁先报
       }
 
       // 设计 token：字号 12/13/15/18，间距 4/8/12/16/24，圆角 8/14/18
@@ -159,13 +172,18 @@ window.__ModuleLoader__.load({
           h('div', { style: S.cardTitle }, '成员'),
           members.length
             ? members.map((m, i) => h('div', { key: i, style: S.member },
-                h('span', { style: { minWidth: 0, overflowWrap: 'anywhere' } },
+                h('span', { style: { minWidth: 0, overflowWrap: 'anywhere', opacity: m.enabled === false ? 0.5 : 1 } },
                   avatar(m.name),
                   h('b', { style: { color: colorOf(m.name) } }, m.name),
                   ` · ${m.model} `,
                   h('small', { style: { color: T.muted } }, m.baseUrl),
+                  m.enabled === false ? h('small', { style: { color: T.muted } }, '（本页已停用）') : null,
                   checking[m.name] ? h('small', { style: { color: T.muted } }, ' 检测中…') : null),
-                h('button', { style: S.del, onClick: () => removeMember(i) }, '删除')))
+                h('span', { style: { display: 'inline-flex', alignItems: 'center', flex: 'none' } },
+                  h('label', { style: { display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 44, fontSize: 13, color: T.muted, cursor: 'pointer' } },
+                    h('input', { type: 'checkbox', style: { width: 20, height: 20 }, checked: m.enabled !== false, onChange: () => toggleMember(i) }),
+                    '启用（仅本页）'),
+                  h('button', { style: S.del, onClick: () => removeMember(i) }, '删除'))))
             : h('div', null,
                 h('p', { style: { ...S.hint, margin: '0 0 8px' } }, '还没有成员，先加一个吧。'),
                 h('button', { style: S.ghost, onClick: () => nameRef.current?.focus() }, '添加第一位成员')),
@@ -177,11 +195,12 @@ window.__ModuleLoader__.load({
             field('model', '模型名', '如 deepseek-flash'),
             field('baseUrl', '接口地址', 'https://api.deepseek.com/v1'),
             field('key', 'API key（仅浏览器直连测试）', '粘贴 key，明文存本机浏览器', 'password')),
+          h('p', { style: { ...S.hint, margin: '0 0 12px' } }, '成员旁的「启用」开关仅为本页本地标记（影响本页检测），不影响服务端工具；服务端启停请在主对话里说「停用/启用某成员」，由成员工具 enable/disable 执行。'),
           h('button', { style: S.primary, onClick: addMember }, '添加成员'),
           h('div', { style: S.row },
             h('button', { style: S.ghost, onClick: checkAll }, '检测 API'),
             h('button', { style: S.ghost, onClick: () => {
-              const text = '请把这些成员同步到群聊（key 用环境变量名占位，我稍后设置）：\n' + members.map((m, i) => `- ${m.name} ${m.baseUrl} ${m.model} 环境变量 ${envNameOf(m, i)}`).join('\n')
+              const text = '请把这些成员同步到群聊（key 用环境变量名占位，我稍后设置；标注停用的请同步后用成员工具 disable）：\n' + members.map((m, i) => `- ${m.name} ${m.baseUrl} ${m.model} 环境变量 ${envNameOf(m, i)}${m.enabled === false ? '（停用）' : ''}`).join('\n')
               navigator.clipboard?.writeText(text); say('✓ 同步文本已复制，粘贴到主对话发给 AI 即可', 'ok')
             } }, '复制同步文本'),
             h('button', { style: S.ghost, onClick: () => { if (window.confirm('确定清理全部成员和 API key？此操作不可恢复')) { setMembers([]); saveMembers([]); say('已清理全部 API') } } }, '清理 API'))),
@@ -196,9 +215,9 @@ window.__ModuleLoader__.load({
               onClick: () => { navigator.clipboard?.writeText(t); say(`✓ 示例已复制，粘贴到主对话发送：${t}`) },
             }, t))) : null),
         h('div', { style: S.card },
-          h('div', { style: S.cardTitle }, '预算熔断（仅本页记录，服务端以 budget_tokens 参数为准）'),
+          h('div', { style: S.cardTitle }, '预算熔断（仅本页记录，服务端以 budget_tokens / monthly_budget_tokens 参数或插件配置为准）'),
           h('div', { style: S.field },
-            h('label', { style: S.label }, '单次讨论 token 上限（0 = 不限，到了自动停）'),
+            h('label', { style: S.label }, '单次讨论 token 上限（0 = 不限，到了自动停；月度上限在插件配置 monthlyBudgetTokens 里设）'),
             h('input', { style: S.input, type: 'number', value: budget, onChange: (e) => { setBudget(e.target.value); localStorage.setItem('ai-group-chat-budget', e.target.value) } }))),
         logs.map((entry, i) => h('div', { key: i, style: S.log(entry) },
           h('span', null, entry.name ? avatar(entry.name) : null, entry.text),
