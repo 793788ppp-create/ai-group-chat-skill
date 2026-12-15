@@ -1,11 +1,10 @@
 // AI群聊手机外壳（PWA）：界面层，业务全部调用 core 引擎。
 // key 只存本机浏览器存储（见 storage-local.js），不经过任何服务器。
 import { createGroupChat } from '../../core/src/index.js'
-import { createLocalStorageAdapter, keyStore, settingsStore } from './storage-local.js'
+import { createLocalStorageAdapter, keyStore, settingsStore, normalizeBaseUrl } from './storage-local.js'
 import { PRESETS } from './presets.js'
 
 const $ = (id) => document.getElementById(id)
-const settings = settingsStore.get()
 
 let chat = buildChat()
 function buildChat() {
@@ -13,7 +12,8 @@ function buildChat() {
   return createGroupChat({
     members: [],
     storage: createLocalStorageAdapter(),
-    getApiKey: (member) => keyStore.get(member.name),
+    // key 与成员 ID + 授权 baseUrl 绑定：地址对不上视为无 key，旧 key 不发给新地址
+    getApiKey: (member) => keyStore.get(member),
     maxTokensPerMember: s.maxTokensPerMember ?? 800,
     monthlyBudgetTokens: s.monthlyBudgetTokens ?? 0,
   })
@@ -93,7 +93,10 @@ async function renderMembers() {
     const keyInput = div.querySelector('input[type=password]')
     const modelInput = div.querySelector('.modelInput')
     div.querySelector('[data-op=save]').onclick = async () => {
-      if (keyInput.value.trim()) keyStore.set(m.name, keyInput.value.trim())
+      if (keyInput.value.trim() && !keyStore.set(m, keyInput.value.trim())) {
+        alert(`保存 ${m.name} 的 key 失败：本机存储写入异常（可能空间不足），key 未保存。`)
+        return
+      }
       if (modelInput.value.trim() && modelInput.value.trim() !== m.model) {
         await chat.manageMembers({ action: 'update', name: m.name, model: modelInput.value.trim() })
       }
@@ -112,7 +115,7 @@ async function renderMembers() {
     div.querySelector('[data-op=remove]').onclick = async () => {
       if (!confirm(`删除成员 ${m.name}？其本机 key 也会一并清除。`)) return
       await chat.manageMembers({ action: 'remove', name: m.name })
-      keyStore.set(m.name, null)
+      keyStore.set(m, null)
       selectedNames = selectedNames.filter((n) => n !== m.name)
       renderMembers(); updateEstimate()
     }
@@ -174,7 +177,7 @@ async function startDiscussion() {
       onResult: (r) => {
         addMessage(
           r.member + (r.round ? `（第 ${r.round} 轮）` : ''),
-          r.ok ? r.reply : `发言失败：${r.error}`,
+          r.ok ? r.reply : r.skipped ? `已跳过：${r.error}` : `发言失败：${r.error}`,
           r.usage ? `用量 ${r.usage.total_tokens} tokens${r.usage.estimated ? '（估算）' : ''}` : '',
           r.ok ? '' : 'failed',
         )
@@ -294,29 +297,38 @@ $('checkBtn').onclick = async () => {
 }
 
 // ---------- 设置 ----------
-$('monthlyLimit').value = settings.monthlyBudgetTokens ?? 0
-$('maxTokens').value = settings.maxTokensPerMember ?? 800
+// 设置输入框与存储同步：启动、导入后都要刷新，
+// 防导入的预算被旧输入框的值在保存时写回覆盖（导入 555 保存变 0 的 bug）
+function refreshSettingsInputs() {
+  const s = settingsStore.get()
+  $('monthlyLimit').value = s.monthlyBudgetTokens ?? 0
+  $('maxTokens').value = s.maxTokensPerMember ?? 800
+}
+refreshSettingsInputs()
 $('saveSettingsBtn').onclick = () => {
-  settingsStore.set({
+  const ok = settingsStore.set({
     monthlyBudgetTokens: Math.max(0, Number($('monthlyLimit').value) || 0),
     maxTokensPerMember: Math.max(50, Number($('maxTokens').value) || 800),
   })
+  if (!ok) { alert('设置保存失败：本机存储写入异常（可能空间不足），设置未生效。'); return }
   chat = buildChat()
   refreshUsage(); updateEstimate()
   alert('设置已保存。')
 }
 $('clearKeysBtn').onclick = () => {
   if (!confirm('清除本机保存的全部 key？此操作不可恢复。')) return
-  keyStore.clearAll()
+  const cleared = keyStore.clearAll()
   renderMembers()
-  alert('全部 key 已清除。')
+  alert(cleared
+    ? '全部 key 已清除。'
+    : '清除 key 失败：本机存储异常，key 可能仍在。请到浏览器设置里清除本站数据后重试。')
 }
 $('exportBtn').onclick = async () => {
   const withKeys = $('exportWithKeys').checked
   if (withKeys && !confirm('警告：导出文件将包含全部 key 明文，文件泄露等于 key 泄露。确认导出？')) return
   const members = (await chat.listMembers()).map(({ keySet, ...m }) => m)
   const payload = {
-    app: 'ai-group-chat', version: '0.5.0', exportedAt: new Date().toISOString(),
+    app: 'ai-group-chat', version: '0.5.1', exportedAt: new Date().toISOString(),
     members, settings: settingsStore.get(),
     ...(withKeys ? { keys: keyStore.all() } : {}),
   }
@@ -334,16 +346,43 @@ $('importFile').onchange = async (e) => {
     const payload = JSON.parse(await file.text())
     if (!Array.isArray(payload.members)) throw new Error('格式不对')
     if (!confirm(`导入将覆盖当前 ${payload.members.length} 位成员配置${payload.keys ? '并写入文件中的 key' : ''}，确认？`)) return
+    // key 绑定核对：同名/同 ID 成员若 baseUrl 变了，旧 key 作废需重新填，
+    // 绝不把旧地址授权的 key 发给新地址；地址未变的保留
+    const oldMembers = await chat.listMembers()
+    const imported = payload.members.map((m) => ({ ...m }))
+    const invalidatedIds = []
+    for (const m of imported) {
+      const old = oldMembers.find((o) => (m.id && o.id === m.id) || o.name === m.name)
+      if (old && normalizeBaseUrl(old.baseUrl) !== normalizeBaseUrl(m.baseUrl)) {
+        if (old.id) invalidatedIds.push(old.id)
+        if (m.id && m.id !== old.id) invalidatedIds.push(m.id)
+        m.id = m.id ?? old.id
+      } else if (old && !m.id) {
+        m.id = old.id // 地址未变：沿用旧 ID，key 绑定继续有效
+      }
+    }
     const adapter = createLocalStorageAdapter()
-    adapter.saveMembers(payload.members)
+    if (!adapter.saveMembers(imported)) throw new Error('保存成员失败')
+    const invalidatedNames = keyStore.invalidateFor(invalidatedIds)
     if (payload.settings) settingsStore.set(payload.settings)
+    let keyNote = ''
     if (payload.keys) {
-      for (const [name, key] of Object.entries(payload.keys)) keyStore.set(name, key)
+      // 文件里的 key 只接受与导入成员 ID+baseUrl 完全匹配的绑定条目
+      const r = keyStore.importBound(payload.keys, imported)
+      if (!r.ok) keyNote += '文件中的 key 写入本机存储失败。'
+      if (r.rejected.length) {
+        keyNote += `文件中有 ${r.rejected.length} 条 key 与成员地址不匹配已拒绝（${r.rejected.join('、')}），请手动重新填写。`
+      }
     }
     chat = buildChat()
     selectedNames = []
+    refreshSettingsInputs()
     await renderMembers(); refreshUsage(); updateEstimate()
-    alert('导入完成。')
+    alert('导入完成。'
+      + (invalidatedNames.length
+        ? `\n注意：${invalidatedNames.join('、')} 的接口地址已变化，旧 key 已作废，请到成员页重新填写。`
+        : '')
+      + (keyNote ? `\n${keyNote}` : ''))
   } catch {
     alert('导入失败：文件不是有效的 AI群聊配置。')
   } finally {
@@ -356,6 +395,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').catch(() => { /* 离线缓存失败不影响使用 */ })
 }
 await seedPresetsIfEmpty()
+keyStore.migrateLegacy(await chat.listMembers()) // 旧版按名存的 key 按当前地址绑定迁移
 await renderMembers()
 await refreshUsage()
 addMessage('系统',

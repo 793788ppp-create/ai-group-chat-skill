@@ -268,7 +268,7 @@ test('上下文截断：更早发言省略提示 + 单条过长截断标注', as
   const { tools } = setup()
   await add(tools, '甲', 'mock-a'); await add(tools, '乙', 'mock-b')
   await add(tools, '丙', 'mock-c'); await add(tools, '丁', 'mock-a')
-  const r = await tools.ai_group_chat.execute({ topic: '测试', mode: 'roundtable', context_max_prior: 2 })
+  const r = await tools.ai_group_chat.execute({ topic: '测试', mode: 'roundtable', context_max_prior: 2, confirmed: true }) // 4 位成员触发核心确认门
   assert.equal(r.ok, true)
   assert.equal(r.contextTruncated, true)
   const lastPrompt = chatHits().at(-1).user
@@ -290,4 +290,26 @@ test('未知模式明确报错并列出可用模式，零调用', async () => {
   assert.equal(r.ok, false)
   for (const m of ['roundtable', 'debate', 'independent', 'review']) assert.match(r.error, new RegExp(m))
   assert.equal(requests.length, 0)
+})
+
+test('v0.5.1 四人讨论未经确认零调用（确认门下沉核心，插件统一走门）', async () => {
+  const { tools } = setup()
+  for (let i = 0; i < 4; i++) await add(tools, 'M' + i, 'mock-a')
+  const r = await tools.ai_group_chat.execute({ topic: '测试' })
+  assert.equal(r.needsConfirmation, true)
+  assert.equal(chatHits().length, 0)
+  const r2 = await tools.ai_group_chat.execute({ topic: '测试', confirmed: true })
+  assert.equal(r2.ok, true)
+  assert.equal(chatHits().length, 4)
+})
+
+test('v0.5.1 月度上限单次传 0/大数不能绕过插件配置', async () => {
+  const { tools } = setup({ monthlyBudgetTokens: 1 })
+  await add(tools, '甲', 'usage-a')
+  for (const v of [0, 100000]) {
+    const r = await tools.ai_group_chat.execute({ topic: '测试', monthly_budget_tokens: v })
+    assert.equal(r.monthlyBudgetHit, true)
+    assert.equal(r.monthlyBudgetTokens, 1)
+  }
+  assert.equal(chatHits().length, 0)
 })

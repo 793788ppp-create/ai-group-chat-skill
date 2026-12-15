@@ -16,7 +16,7 @@ const chat = createGroupChat({
   storage: createMemoryStorage(),          // 或文件/localStorage 适配器
   getApiKey: (m) => process.env[m.apiKeyEnv], // key 由外壳注入，核心不经手存储
   // fetchImpl: fetch,                     // 可注入 mock（测试/手机端）
-  monthlyBudgetTokens: 0,                  // 0 = 不限
+  monthlyBudgetTokens: 0,                  // 配置上限，0 = 不限；单次传参只能收紧不能放宽
 })
 
 const result = await chat.discuss({ topic: '话题', mode: 'review' })
@@ -26,15 +26,15 @@ const result = await chat.discuss({ topic: '话题', mode: 'review' })
 
 | 方法 | 作用 |
 |---|---|
-| `discuss({topic, only, mode, rounds, summary, budgetTokens, monthlyBudgetTokens, contextMaxPrior, contextMaxCharsPerReply, confirmed, showThinking, onResult})` | 发起讨论。`only` 不传 = 全部启用成员；空数组/不存在/已停用报错零调用；顺序即发言顺序。模式 roundtable/independent/debate/review |
+| `discuss({topic, only, mode, rounds, summary, budgetTokens, monthlyBudgetTokens, contextMaxPrior, contextMaxCharsPerReply, confirmed, stances, showThinking, onResult})` | 发起讨论。`only` 不传 = 全部启用成员；空数组/不存在/已停用报错零调用；顺序即发言顺序。模式 roundtable/independent/debate/review（review 最少 2 人）。**确认门**：>3 位成员/>9 次/>20000 token 未带 `confirmed` 零调用拒绝。debate 立场：`stances` 传参优先，否则自动正反交替 |
 | `check({only})` | 检测接口连通/模型存在/余额（只检测不发言） |
-| `manageMembers({action, name, baseUrl, model, apiKeyEnv, persona, enabled})` | add/remove/list/enable/disable/update |
+| `manageMembers({action, name, baseUrl, model, apiKeyEnv, persona, enabled, confirmKeyBinding})` | add/remove/list/enable/disable/update。成员带唯一 `id`；update 改 baseUrl 须 `confirmKeyBinding=true` 重新确认 key 绑定，否则拒绝 |
 | `stop({reason})` | 喊停：后续成员零新调用 |
 | `listMembers()` | 成员列表（含 enabled/keySet，不含 key） |
 | `monthlyUsage()` | 本月用量与上限 |
 | `previewEstimate({topic, only, mode, rounds})` | 发送前预估（不调用） |
 
-纯函数导出：`MODES`、`resolveOnly`、`validateBaseUrl`、`buildPriorContext`、
+纯函数导出：`MODES`、`resolveOnly`、`validateBaseUrl`、`normalizeBaseUrl`、`ensureMemberIds`、`buildPriorContext`、
 `toMarkdown`、`estimateTokens`、`estimateDiscussion`、`monthKey`、
 `callMember`、`checkMember`、`createMemoryStorage`、`CORE_VERSION`。
 

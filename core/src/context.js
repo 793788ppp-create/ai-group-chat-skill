@@ -17,7 +17,9 @@ export function buildPriorContext(topic, prior, style, { maxPrior = 6, maxCharsP
       truncated = true
       reply = `${reply.slice(0, maxCharsPerReply)}\n[该发言过长，已截断，原文 ${reply.length} 字]`
     }
-    return `${reply}`
+    // 带署名：后发言者能分清谁说了什么，引用/反驳时指名道姓，不张冠李戴
+    const sign = `【${r.member}${r.round ? ` · 第 ${r.round} 轮` : ''}】`
+    return `${sign}\n${reply}`
   })
   const head = style === 'review' ? '其他成员第一轮的回答：' : '前面成员的发言：'
   const ask = style === 'debate'

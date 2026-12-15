@@ -72,6 +72,8 @@ dsh plugin --profile web update dsh-ai-group-chat
 
 ## 状态
 
+v0.5.1：GPT 审查修复版（未发布）。确认门下沉核心（>3 位成员未确认零调用）、月度预算单次传参只能收紧、usage 归一化+并发记账队列、429 退避喊停、讨论中途停用跳过、空回复判失败、review 最少 2 人、前文署名与辩论立场分配；工具参数文案去误导（monthly_budget_tokens/confirmed），新增 stances 参数。全部 mock 测试，未真机验证。
+
 v0.5.0：抽独立核心 core/，插件改薄适配层；新增手机 PWA 外壳与独立 CLI 外壳；npm run bundle 打包。未发布。dev 实测 v0.4.0 基线（DSH 0.3.0-rc.2）：四工具注册、空名单/不存在/停用/月度上限拒绝、成员持久化跨重启、喊停不误停均通过，服务端日志零报错；实测发现的 bug 已在 v0.5.0 修复——全部成员失败返回 ok:false 并保留明细、设置页显著标注本地草稿不影响服务端、设置页注册失败 console.error 不再静默吞错、月度用量首次检查落初始文件、panel.html 移出插件包（DSH 不配信）。DSH Web 经 instabox 代理打开空白为已知环境现象（v0.3.0 同样空白，非插件引入），排查见 references/troubleshooting.md。
 
 v0.4.0：only 空数组/不存在/已停用成员明确报错零调用、only 顺序即发言顺序、成员启停（enable/disable）、`ai_group_chat_stop` 停止工具、independent/review 新模式、月度预算熔断（~/.dsh/ai-group-chat-usage.json）、圆桌/辩论上下文上限截断、返回带发言名单与成本预估（本地 mock 测试通过，未真机实测、未发布）。

@@ -14,8 +14,8 @@
 - API key 由用户自己在各厂商申请、自己填入。助手不索要、不经手明文 key，不接收用户贴在对话里的 key。
 - key 只存服务端密钥存储（环境变量/密钥管理服务/加密字段），文件权限最小化（如 600），界面只显示尾号。成员配置只存环境变量名、不存 key 原文。
 - **例外须明说**：插件设置页/panel.html 里填的 key 明文存浏览器 localStorage，**仅用于浏览器直连测试，不参与服务端工具调用**（服务端只读环境变量）；页面上必须这样标注，只填额度受限的 key。正式使用走环境变量：Windows 用 `setx DEEPSEEK_API_KEY "xxx"` 设置后**重启 DSH** 才读得到（setx 只对新进程生效）；macOS/Linux 在启动 DSH 的 shell 里 `export`。
-- 设置页成员启停开关与服务端 `enabled` 状态对齐（见 [scheduling.md](scheduling.md)）；但页面 key 与服务端 key 是两条通道，不要混淆汇报。
-- **手机 PWA 外壳**（`shells/pwa/`）：key 保存在本机浏览器存储（localStorage），只存用户手机本地、不经服务器，界面如实标注；提供一键清除 key，配置导出默认不含 key（含 key 导出须明确警告）。核心引擎不存储 key，只由外壳注入。
+- 设置页成员/启停开关是**浏览器本地草稿、与服务端无同步**（DSH client 无调用服务端工具通道），页面停用不等于服务端停用；服务端启停以主对话成员工具为准（见 [scheduling.md](scheduling.md)）。页面 key 与服务端 key 是两条通道，不要混淆汇报。
+- **手机 PWA 外壳**（`shells/pwa/`）：key 保存在本机浏览器存储（localStorage），只存用户手机本地、不经服务器，界面如实标注；提供一键清除 key（失败如实提示），配置导出默认不含 key（含 key 导出须明确警告）。**key 与成员唯一 ID + 授权 baseUrl 绑定**：导入配置/改接口地址后，旧 key 不得发给新地址——地址变化的成员旧 key 作废并提示重新填写，地址未变的保留；文件里导入的 key 只接受 ID+地址完全匹配的绑定条目。核心 update 改 baseUrl 须带 `confirmKeyBinding=true` 重新确认绑定。核心引擎不存储 key，只由外壳注入。
 
 ## key 禁区（绝对禁止出现 key 的路径）
 

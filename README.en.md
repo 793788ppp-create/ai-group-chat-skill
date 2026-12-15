@@ -12,7 +12,7 @@ A work manual + DSH plugin for running a real multi-model AI group chat, co-crea
 - **shells/standalone/** — standalone CLI shell proving the core runs without DSH.
 - **plugin/** — a DeepSeek Harness (DSH) plugin shell (thin adapter over core): fill in APIs in the sidebar settings page, discuss in the main conversation.
 
-## Features (v0.5.0)
+## Features (v0.5.1)
 
 - Real multi-vendor APIs (any OpenAI-compatible model), not role-play; simulated discussion means zero real API calls and is always labelled as simulated
 - Four server tools: `ai_group_chat` (discuss), `ai_group_chat_check` (API health check), `ai_group_chat_members` (member management incl. enable/disable), `ai_group_chat_stop` (stop: no new calls, spoken part returned and marked stopped)
@@ -33,7 +33,7 @@ Since v0.5.0 the plugin is a thin adapter over `core/`; installing the `plugin/`
 dsh plugin --profile web add "github:793788ppp-create/ai-group-chat-skill#path:/plugin"
 ```
 
-Requires DSH 0.2.2-rc.5+. Pin a specific commit for production; do not track main. See `plugin/README.md` for the current on-device verification status of v0.4.0/v0.5.0 behavior. v0.5.0 is unpublished; PWA on-device install/offline/CORS are not yet verified on a real phone.
+Requires DSH 0.2.2-rc.5+. Pin a specific commit for production; do not track main. See `plugin/README.md` for the current on-device verification status of v0.4.0/v0.5.1 behavior. v0.5.1 is unpublished (security/billing fixes from an external review: key-to-endpoint binding in the PWA, core-enforced confirmation gate for >3 members, monthly budget cannot be loosened per-call, usage normalization, stop during rate-limit backoff); PWA on-device install/offline/CORS are not yet verified on a real phone.
 
 ## Risks (read before installing)
 

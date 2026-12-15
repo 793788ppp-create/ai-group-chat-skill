@@ -14,7 +14,7 @@
 //
 // 返回 { discuss, check, manageMembers, stop, listMembers, monthlyUsage }
 
-import { MODES, isEnabled, resolveOnly, validateBaseUrl } from './members.js'
+import { MODES, isEnabled, resolveOnly, validateBaseUrl, ensureMemberIds, newMemberId, normalizeBaseUrl } from './members.js'
 import { buildPriorContext, toMarkdown } from './context.js'
 import { estimateDiscussion, monthKey } from './estimate.js'
 import { callMember, checkMember } from './provider.js'
@@ -42,6 +42,16 @@ export function createGroupChat(config = {}) {
     loaded = true
     const saved = await storage.loadMembers()
     if (Array.isArray(saved)) members = saved
+    // 旧数据补发唯一 ID 并持久化：key 绑定（ID+授权地址）的前提
+    if (ensureMemberIds(members)) await persistMembers()
+  }
+  // 发言前从存储刷新成员真相：讨论中途停用/删除/改地址要立刻生效，
+  // 不能拿开场快照继续调用（存储无存档时保持内存名单）
+  async function refreshMembers() {
+    try {
+      const saved = await storage.loadMembers()
+      if (Array.isArray(saved)) { members = saved; ensureMemberIds(members) }
+    } catch { /* 刷新失败用内存名单，不阻塞 */ }
   }
   const persistMembers = async () => {
     try { return Boolean(await storage.saveMembers(members)) } catch { return false }
@@ -53,8 +63,16 @@ export function createGroupChat(config = {}) {
     return { data: data ?? {}, warning: warning ?? null }
   }
   const monthUsed = (data, key = monthKey()) => data[key]?.total_tokens ?? 0
-  // 每次真实调用后累计：写入前重新读存储合并，尽量不丢其他进程/标签页的增量
-  async function recordUsage(memberName, tokens, state) {
+  // 每次真实调用后累计：串行队列保证同进程并发讨论的读-改-写不互相覆盖；
+  // 写入前重新读存储合并，尽量不丢其他进程/标签页的增量（跨进程仍有
+  // 极小竞态窗口，文档如实说明，不假装强一致）
+  let usageQueue = Promise.resolve()
+  function recordUsage(memberName, tokens, state) {
+    const task = usageQueue.then(() => recordUsageNow(memberName, tokens, state))
+    usageQueue = task.catch(() => {})
+    return task
+  }
+  async function recordUsageNow(memberName, tokens, state) {
     if (!tokens) return monthUsed((await loadUsage()).data)
     const { data, warning } = await loadUsage()
     if (warning && !state.usageWarning) state.usageWarning = warning
@@ -93,7 +111,19 @@ export function createGroupChat(config = {}) {
     }
     const { selected, error, unknown, disabled } = resolveOnly(members, args.only)
     if (error) return { ok: false, error, ...(unknown ? { unknown } : {}), ...(disabled ? { disabled } : {}) }
+    if (mode === 'review' && selected.length < 2) {
+      return { ok: false, error: '交叉审查至少需要 2 位成员（单人无可审查对象），本次零调用。请再启用/指定一位成员，或换独立回答模式。' }
+    }
     const speakerNames = selected.map((m) => m.name)
+    // 辩论立场分配：调用方传 stances（成员名->立场）优先，否则按出场顺序自动正反交替
+    const stances = {}
+    if (mode === 'debate') {
+      selected.forEach((m, i) => {
+        stances[m.name] = (args.stances && typeof args.stances === 'object' && args.stances[m.name])
+          ? String(args.stances[m.name])
+          : (i % 2 === 0 ? '正方（支持话题主张）' : '反方（反对话题主张）')
+      })
+    }
     const opts = { ...providerOpts, showThinking: args.showThinking ?? baseOpts.showThinking }
     const rounds = mode === 'debate' ? Math.min(Math.max(args.rounds ?? 1, 1), 3)
       : mode === 'review' ? 2 : 1
@@ -108,7 +138,12 @@ export function createGroupChat(config = {}) {
 
     // 月度熔断（调用前）：本月已用量 + 本次预估超限则拒绝，零调用
     const state = { usageWarning: null }
-    const monthlyLimit = args.monthlyBudgetTokens ?? baseOpts.monthlyBudgetTokens ?? 0
+    // 单次传参只能收紧、不能放宽已配置月度上限；传 0/负数视为未传（防绕过熔断）
+    const configuredLimit = baseOpts.monthlyBudgetTokens ?? 0
+    const perCallLimit = Number(args.monthlyBudgetTokens) > 0 ? Number(args.monthlyBudgetTokens) : 0
+    const monthlyLimit = configuredLimit > 0 && perCallLimit > 0
+      ? Math.min(configuredLimit, perCallLimit)
+      : (configuredLimit || perCallLimit)
     const initial = await loadUsage()
     if (initial.warning) state.usageWarning = initial.warning
     let monthlyUsed = monthUsed(initial.data)
@@ -124,10 +159,12 @@ export function createGroupChat(config = {}) {
         error: `月度预算熔断：本月（${monthKey()}）已用 ${monthlyUsed} token，本次预估上限约 ${estimate.estTotalTokensMax} token，合计超过月度上限 ${monthlyLimit} token，已拒绝本次调用（零调用）。可调高月度上限，或下月再聊。`,
       }
     }
-    if ((estimate.calls > 9 || estimate.estTotalTokensMax > 20000) && !args.confirmed) {
+    // 确认门下沉核心：>3 位成员 / >9 次调用 / >20000 token 任一触发，
+    // 未经 confirmed 一律零调用拒绝并返回预估，各外壳统一走此门
+    if ((selected.length > 3 || estimate.calls > 9 || estimate.estTotalTokensMax > 20000) && !args.confirmed) {
       return {
         ok: false, needsConfirmation: true, members: speakerNames, mode, estimate, ...monthlyFields(),
-        error: `预估 ${estimate.calls} 次调用、token 上限约 ${estimate.estTotalTokensMax}，超过默认上限（9 次/20000 token）。请先把预估报给用户确认，确认后带 confirmed=true 再调用。`,
+        error: `出场 ${selected.length} 位成员，预估 ${estimate.calls} 次调用、token 上限约 ${estimate.estTotalTokensMax}，触发确认门（>3 位成员 / >9 次调用 / >20000 token）。请先把出场名单与预估报给用户确认，确认后带 confirmed=true 再调用。本次零调用。`,
       }
     }
 
@@ -139,25 +176,46 @@ export function createGroupChat(config = {}) {
     let contextTruncated = false
     const finish = (extra = {}) => {
       const successCount = results.filter((r) => r.ok).length
-      const failureCount = results.length - successCount
+      const skippedCount = results.filter((r) => r.skipped).length
+      const failureCount = results.length - successCount - skippedCount
       // 全部成员调用失败 = 讨论失败，ok:false 并保留失败明细；
-      // 部分成功保持 ok:true，成功/失败数写清。喊停且尚无人发言（results 为空）不算失败。
-      const allFailed = results.length > 0 && successCount === 0
+      // 部分成功保持 ok:true，成功/失败数写清。喊停且尚无人发言（results 为空）不算失败；
+      // 中途停用/删除被跳过的不算失败，单独计数标注。
+      const allFailed = failureCount > 0 && successCount === 0
       return {
         ok: !allFailed,
         ...(allFailed
-          ? { error: `全部成员调用失败（${failureCount}/${results.length}），本轮无任何真实回复。失败明细见 results，请逐成员排查（key/模型名/限流/余额）后重试。` }
+          ? { error: `全部成员调用失败（${failureCount}/${failureCount + successCount}），本轮无任何真实回复。失败明细见 results，请逐成员排查（key/模型名/限流/余额）后重试。` }
           : {}),
         topic: args.topic, mode, members: speakerNames, estimate,
-        results, successCount, failureCount, contextTruncated, ...monthlyFields(), ...extra,
+        results, successCount, failureCount, skippedCount, contextTruncated, ...monthlyFields(), ...extra,
         summary: args.summary === false ? undefined : toMarkdown(args.topic, results),
         summaryNote: '纪要为各成员回复拼接；共识与分歧请主持人读 results 后自行总结'
-          + (failureCount ? ` 本轮成功 ${successCount}、失败 ${failureCount}，失败成员未发言、不要替其补位。` : ''),
+          + (failureCount ? ` 本轮成功 ${successCount}、失败 ${failureCount}，失败成员未发言、不要替其补位。` : '')
+          + (skippedCount ? ` 另有 ${skippedCount} 位成员中途被停用/删除已跳过未调用。` : ''),
       }
     }
     try {
       for (let round = 1; round <= rounds; round++) {
-        for (const member of selected) {
+        // 交叉审查第一轮无成功回复：没有审查对象，不进第二轮白烧调用
+        if (mode === 'review' && round === 2 && !results.some((r) => r.ok && r.round === 1)) {
+          return finish({ stopNote: '交叉审查第一轮无成功回复，无审查对象，已跳过第二轮（零额外调用）。' })
+        }
+        for (const planned of selected) {
+          // 发言前复查成员真相：中途被停用/删除的跳过未调用并标注，
+          // 地址/模型被改的用最新配置（key 绑定由外壳 getApiKey 把关）
+          await refreshMembers()
+          const member = members.find((m) => (planned.id && m.id === planned.id) || m.name === planned.name)
+          if (!member || !isEnabled(member)) {
+            const skipped = {
+              member: planned.name, ok: false, skipped: true,
+              error: member ? '讨论中途已被停用，跳过未调用' : '讨论中途已被删除，跳过未调用',
+            }
+            if (mode === 'debate' || mode === 'review') skipped.round = round
+            results.push(skipped)
+            if (args.onResult) { try { args.onResult(skipped) } catch { /* 外壳回调出错不影响讨论 */ } }
+            continue
+          }
           // 每位成员发言前检查停止标记，命中则不再发起新调用，已发言内容正常返回
           if (await checkStop(discussion)) {
             return finish({ stopped: true, stopNote: '已按要求停止：后续成员未再调用，已发言内容如上。' })
@@ -176,11 +234,23 @@ export function createGroupChat(config = {}) {
           }
           const built = buildPriorContext(args.topic, prior, mode, contextOpts)
           if (built.truncated) contextTruncated = true
-          const result = await callMember(member, built.content, opts)
+          const content = mode === 'debate'
+            ? `${built.content}\n\n你的立场：${stances[member.name]}。请守住该立场发言（第 ${round} 轮），针对前面带署名的发言逐点回应，不要改投对方。`
+            : built.content
+          const result = await callMember(member, content, {
+            ...opts,
+            shouldStop: () => checkStop(discussion),
+          })
           if (mode === 'debate' || mode === 'review') result.round = round
+          if (mode === 'debate') result.stance = stances[member.name]
           results.push(result)
-          if (result.ok && result.usage?.total_tokens) {
+          // 用量照实记账：失败/空回复重试只要厂商报了 usage 就计入月账与熔断
+          if (result.usage?.total_tokens) {
             monthlyUsed = await recordUsage(member.name, result.usage.total_tokens, state)
+          }
+          if (result.stopped) {
+            if (args.onResult) { try { args.onResult(result) } catch { /* 外壳回调出错不影响讨论 */ } }
+            return finish({ stopped: true, stopNote: '已按要求停止：退避/等待期间命中喊停，未再重试或发起新调用，已发言内容如上。' })
           }
           if (args.onResult) { try { args.onResult(result) } catch { /* 外壳回调出错不影响讨论 */ } }
           const used = results.reduce((s, r) => s + (r.usage?.total_tokens ?? 0), 0)
@@ -209,6 +279,7 @@ export function createGroupChat(config = {}) {
     const out = []
     for (const m of members) {
       out.push({
+        id: m.id,
         name: m.name,
         baseUrl: m.baseUrl,
         model: m.model,
@@ -252,6 +323,7 @@ export function createGroupChat(config = {}) {
       if (urlErr) return { ok: false, error: urlErr }
       if (members.some((m) => m.name === args.name)) return { ok: false, error: `成员 ${args.name} 已存在，先 remove 再 add` }
       members.push({
+        id: args.id && !members.some((m) => m.id === args.id) ? args.id : newMemberId(),
         name: args.name,
         baseUrl: args.baseUrl,
         model: args.model,
@@ -274,6 +346,14 @@ export function createGroupChat(config = {}) {
       if (args.baseUrl !== undefined) {
         const urlErr = validateBaseUrl(args.baseUrl)
         if (urlErr) return { ok: false, error: urlErr }
+        // key 与授权地址绑定：改地址必须重新确认绑定，防旧 key 发给新地址
+        if (normalizeBaseUrl(args.baseUrl) !== normalizeBaseUrl(members[i].baseUrl)
+            && !args.confirmKeyBinding) {
+          return {
+            ok: false, needsKeyRebind: true,
+            error: `成员 ${args.name} 的接口地址将从 ${members[i].baseUrl} 改为 ${args.baseUrl}：原 key 是绑定旧地址授权的，不能自动发给新地址。确认新地址可信、并已为新地址准备 key 后，带 confirmKeyBinding=true 再改；PWA 里旧 key 将失效需重新填写。`,
+          }
+        }
       }
       for (const field of ['baseUrl', 'model', 'apiKeyEnv', 'persona']) {
         if (args[field] !== undefined) members[i][field] = args[field]

@@ -5,7 +5,7 @@
 // 用法：
 // node shells/standalone/cli.mjs --mock "话题" # 离线 mock，零费用
 // DEEPSEEK_API_KEY=xxx node shells/standalone/cli.mjs "话题" # 真实调用（环境变量 key）
-// 选项：--mode roundtable|independent|debate|review --only 甲,乙 --check
+// 选项：--mode roundtable|independent|debate|review --only 甲,乙 --check --yes（确认门预估）
 import { createGroupChat} from '../../core/src/index.js'
 import { createFileStorage} from '../../core/src/storage-file.js'
 import { homedir} from 'node:os'
@@ -63,13 +63,30 @@ process.exit(0)
 }
 
 const only = flag('--only')?.split(',').map((s) => s.trim()).filter(Boolean)
-const result = await chat.discuss({
+const discussArgs = {
 topic,
 mode: flag('--mode')?? 'roundtable',
 only,
-confirmed: true, // CLI 由用户本人直接运行，预估在下方打印
+// 不再硬编码 confirmed：走核心确认门（>3 位成员/>9 次/>20000 token 先确认）；
+// --yes 表示已看过预估并确认，交互终端下会当场询问
+confirmed: args.includes('--yes'),
   onResult: (r) => console.log('\n—— ' + r.member + ' ——\n' + (r.ok ? r.reply : '发言失败：' + r.error)),
-})
+}
+let result = await chat.discuss(discussArgs)
+if (result.needsConfirmation && !args.includes('--yes')) {
+console.error(result.error)
+if (process.stdin.isTTY) {
+const { createInterface } = await import('node:readline/promises')
+const rl = createInterface({ input: process.stdin, output: process.stderr })
+const answer = await rl.question('确认按上面预估开始？输入 y 继续：')
+rl.close()
+if (/^y(es)?$/i.test(answer.trim())) {
+result = await chat.discuss({ ...discussArgs, confirmed: true })
+}
+} else {
+console.error('非交互环境：确认无误后加 --yes 重跑。')
+}
+}
 if (!result.ok) {
 console.error(result.results?.length ? '讨论失败：' : '讨论未开始：', result.error)
 process.exit(1)

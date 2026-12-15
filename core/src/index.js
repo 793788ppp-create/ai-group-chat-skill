@@ -4,10 +4,10 @@
 // 避免浏览器外壳打包时拉入 node:fs；Node 外壳直接 import 它。
 
 export { createGroupChat } from './engine.js'
-export { MODES, isEnabled, resolveOnly, validateBaseUrl } from './members.js'
+export { MODES, isEnabled, resolveOnly, validateBaseUrl, normalizeBaseUrl, ensureMemberIds, newMemberId } from './members.js'
 export { buildPriorContext, toMarkdown, NO_FLUFF } from './context.js'
 export { estimateTokens, estimateDiscussion, monthKey } from './estimate.js'
-export { callMember, checkMember } from './provider.js'
+export { callMember, checkMember, normalizeUsage } from './provider.js'
 export { createMemoryStorage } from './storage-memory.js'
 
-export const CORE_VERSION = '0.5.0'
+export const CORE_VERSION = '0.5.1'

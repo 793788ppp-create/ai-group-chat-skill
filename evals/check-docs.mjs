@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 离线文档一致性自查：只读本地 Markdown，不发网络请求、不需要 key。
-// 检查：相对链接可达、版本号 v0.5.0、核心规则/四工具/七模式/独立核心架构关键词齐全。
+// 检查：相对链接可达、版本号 v0.5.1、核心规则/四工具/七模式/独立核心架构关键词齐全。
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,8 +28,8 @@ for (const rel of mdFiles) {
 
 // 2) 版本号
 for (const rel of ["SKILL.md", "README.md", "README.en.md"]) {
-  if (!readFileSync(join(root, rel), "utf8").includes("v0.5.0")) {
-    fail(`${rel} 未标注 v0.5.0`);
+  if (!readFileSync(join(root, rel), "utf8").includes("v0.5.1")) {
+    fail(`${rel} 未标注 v0.5.1`);
   }
 }
 
@@ -53,7 +53,19 @@ for (const kw of required) {
   if (!skill.includes(kw)) fail(`SKILL.md 缺少关键词: ${kw}`);
 }
 
-// 4) 成本示例修正数字在成本分册
+// 4) 禁止的错误口径不得复活：设置页与服务端"同步/对齐"（实为本地草稿无同步）
+for (const rel of mdFiles) {
+  const text = readFileSync(join(root, rel), "utf8");
+  for (const bad of ["设置页开关与服务端状态对齐", "设置页与服务端对齐",
+    "页面停用 = 服务端停用", "设置页开关与服务端一致"]) {
+    if (text.includes(bad)) fail(`${rel} 含错误口径: ${bad}`);
+  }
+}
+for (const kw of ["本地草稿", "确认门在核心层强制", "只能收紧"]) {
+  if (!skill.includes(kw)) fail(`SKILL.md 缺少 v0.5.1 关键词: ${kw}`);
+}
+
+// 5) 成本示例修正数字在成本分册
 const cost = readFileSync(join(root, "references/cost-control.md"), "utf8");
 for (const kw of ["220,800", "22 万", "24 万"]) {
   if (!cost.includes(kw)) fail(`references/cost-control.md 缺少修正示例数字: ${kw}`);

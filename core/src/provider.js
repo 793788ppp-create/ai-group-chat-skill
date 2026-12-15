@@ -8,17 +8,58 @@ import { estimateTokens } from './estimate.js'
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// 退避等待期间感知喊停：分片睡，每片查 shouldStop，喊停立即返回 true 不再重试
+async function sleepUnlessStopped(ms, shouldStop) {
+  const end = Date.now() + ms
+  for (;;) {
+    if (shouldStop && await shouldStop()) return true
+    const remain = end - Date.now()
+    if (remain <= 0) return false
+    await sleep(Math.min(remain, 100))
+  }
+}
+
 function keyMissing(member) {
   return member.apiKeyEnv
     ? `环境变量 ${member.apiKeyEnv} 未设置`
     : `成员 ${member.name} 的 key 未设置`
 }
 
+// usage 归一化：total_tokens 缺失时用 prompt+completion 兜底；
+// 三者都缺失才估算并标注 estimated，保证月账/熔断不漏记。
+export function normalizeUsage(usage, userContent, reply) {
+  if (usage && typeof usage === 'object') {
+    const prompt = Number(usage.prompt_tokens) || 0
+    const completion = Number(usage.completion_tokens) || 0
+    const total = Number(usage.total_tokens) || (prompt + completion)
+    if (total > 0) return { ...usage, total_tokens: total }
+  }
+  return {
+    total_tokens: estimateTokens(userContent) + estimateTokens(reply ?? ''),
+    estimated: true,
+  }
+}
+
+const sumUsage = (a, b) => (a
+  ? { total_tokens: (a.total_tokens ?? 0) + (b?.total_tokens ?? 0),
+      ...((a.estimated || b?.estimated) ? { estimated: true } : {}) }
+  : b)
+
 export async function callMember(member, userContent, opts) {
   const apiKey = await opts.getApiKey(member)
   if (!apiKey) return { member: member.name, ok: false, error: keyMissing(member) }
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
-  for (let attempt = 0; ; attempt++) {
+  let rateLimitRetries = 0
+  let emptyRetried = false
+  let spentUsage = null // 已产生但未计入结果的用量（空回复重试的第一笔）
+  for (;;) {
+    if (opts.shouldStop && await opts.shouldStop()) {
+      return {
+        member: member.name, ok: false, stopped: true,
+        error: '已喊停，未再发起调用',
+        ...(spentUsage ? { usage: spentUsage } : {}),
+      }
+    }
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), opts.timeoutMs)
     try {
@@ -31,34 +72,64 @@ export async function callMember(member, userContent, opts) {
             { role: 'system', content: member.persona ? `${member.persona} ${NO_FLUFF}` : NO_FLUFF },
             { role: 'user', content: userContent },
           ],
-          max_tokens: opts.maxTokensPerMember,
+          // 空回复重试时加大输出上限（文档失败分级口径），重试用量照常计费
+          max_tokens: emptyRetried
+            ? Math.min(opts.maxTokensPerMember * 2, 8000)
+            : opts.maxTokensPerMember,
         }),
         signal: controller.signal,
       })
-      if (res.status === 429 && attempt < 2) {
-        // 限流退避重试：优先 Retry-After（上限 10s），否则 1s/2s 指数退避
+      if (res.status === 429 && rateLimitRetries < 2) {
+        // 限流退避重试：优先 Retry-After（上限 10s），否则 1s/2s 指数退避；
+        // 退避期间喊停则不再重试（防喊停后仍扣费）
         const ra = Number(res.headers?.get?.('retry-after'))
-        const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 10000) : 1000 * 2 ** attempt
+        const wait = Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 10000) : 1000 * 2 ** rateLimitRetries
+        rateLimitRetries++
         clearTimeout(timer)
-        await sleep(wait)
+        if (await sleepUnlessStopped(wait, opts.shouldStop)) {
+          return {
+            member: member.name, ok: false, stopped: true,
+            error: '已喊停：限流退避期间停止，未再重试',
+            ...(spentUsage ? { usage: spentUsage } : {}),
+          }
+        }
         continue
       }
       if (!res.ok) {
         // 只报状态码，不回显响应体，避免带出敏感信息
-        return { member: member.name, ok: false, error: `HTTP ${res.status}` }
+        return {
+          member: member.name, ok: false, error: `HTTP ${res.status}`,
+          ...(spentUsage ? { usage: spentUsage } : {}),
+        }
       }
       const data = await res.json()
       const msg = data.choices?.[0]?.message ?? {}
+      const reply = msg.content ?? ''
+      const usage = sumUsage(spentUsage, normalizeUsage(data.usage, userContent, reply))
+      if (!String(reply).trim()) {
+        // 空正文不算成功：加大上限重试一次（用量累计），仍空判失败
+        if (!emptyRetried) {
+          emptyRetried = true
+          spentUsage = usage
+          clearTimeout(timer)
+          continue
+        }
+        const failed = {
+          member: member.name, ok: false, model: member.model,
+          error: '空回复（加大上限重试一次仍为空）', usage,
+        }
+        if (opts.showThinking) {
+          failed.thinking = msg.reasoning_content ?? msg.reasoning ?? msg.thinking ?? null
+        }
+        return failed
+      }
       const result = {
         member: member.name,
         ok: true,
         model: member.model,
-        reply: msg.content ?? '',
-        // 厂商不返回 usage 时估算兜底并标注，保证预算熔断能触发
-        usage: data.usage ?? {
-          total_tokens: estimateTokens(userContent) + estimateTokens(msg.content ?? ''),
-          estimated: true,
-        },
+        reply,
+        usage,
+        ...(emptyRetried ? { retriedEmpty: true } : {}),
       }
       if (opts.showThinking) {
         // 各厂商字段不一：reasoning_content（DeepSeek/千问等）、reasoning、thinking
@@ -68,13 +139,16 @@ export async function callMember(member, userContent, opts) {
       }
       return result
     } catch (err) {
-      return { member: member.name, ok: false, error: err.name === 'AbortError' ? '超时' : '网络错误' }
+      return {
+        member: member.name, ok: false,
+        error: err.name === 'AbortError' ? '超时' : '网络错误',
+        ...(spentUsage ? { usage: spentUsage } : {}),
+      }
     } finally {
       clearTimeout(timer)
     }
   }
 }
-
 // 已知支持余额查询的厂商（OpenAI 兼容基址 -> 余额接口路径）
 // 其余厂商普通 key 无余额 API，如实标注，不编造数字
 const BALANCE_ENDPOINTS = [

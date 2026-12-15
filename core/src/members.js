@@ -5,6 +5,36 @@ export const MODES = ['roundtable', 'debate', 'independent', 'review']
 
 export const isEnabled = (m) => m.enabled !== false // 旧数据无 enabled 字段视为启用
 
+// 成员唯一 ID：key 绑定用（PWA 的 key 与成员 ID + 授权 baseUrl 绑定，
+// 同名成员换地址后旧 key 不得发给新地址）。旧数据无 id 时补发并持久化。
+export function newMemberId() {
+  const rand = globalThis.crypto?.randomUUID
+    ? globalThis.crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+  return `m-${rand}`
+}
+export function ensureMemberIds(members) {
+  let changed = false
+  const seen = new Set()
+  for (const m of members) {
+    if (!m.id || seen.has(m.id)) { m.id = newMemberId(); changed = true }
+    seen.add(m.id)
+  }
+  return changed
+}
+
+// baseUrl 归一化：key 绑定与地址变更判定统一口径（去尾斜杠、协议/主机小写）
+export function normalizeBaseUrl(u) {
+  try {
+    const url = new URL(String(u ?? '').trim())
+    url.protocol = url.protocol.toLowerCase()
+    url.hostname = url.hostname.toLowerCase()
+    return url.toString().replace(/\/$/, '')
+  } catch {
+    return String(u ?? '').trim().replace(/\/$/, '')
+  }
+}
+
 // baseUrl 校验：默认只允许 https；http 仅限本机/内网（本地 Ollama 等）
 export function validateBaseUrl(u) {
   let url

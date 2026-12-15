@@ -1,7 +1,7 @@
 // dsh-ai-group-chat — DeepSeek Harness (DSH) 插件外壳
 // 由 Happy 与 AI 助手奶蛙共同整理。MIT License。
 //
-// v0.5.0 起本文件只是薄适配层：业务逻辑全部在独立核心 core/ 里
+// v0.5.1 起本文件只是薄适配层：业务逻辑全部在独立核心 core/ 里
 // （调度/成本/预算/上下文/停止/成员管理，平台无关），这里只负责
 // 把 DSH 工具注册接到 core 上，并注入 DSH 环境的存储路径与环境变量 key。
 // DSH 只是外壳之一；独立 CLI（shells/standalone）与手机 PWA（shells/pwa）
@@ -97,7 +97,7 @@ export function apply(ctx, config = {}) {
         },
         monthly_budget_tokens: {
           type: 'number',
-          description: '月度 token 上限（覆盖插件配置 monthlyBudgetTokens）：本月已用量+本次预估超限则拒绝新调用；0=不限',
+          description: '本次月度 token 上限（只能比插件配置 monthlyBudgetTokens 更严，不能放宽已配置上限；传 0/不传 = 按插件配置，配置为 0 才是不限）：本月已用量+本次预估超限则拒绝新调用',
         },
         context_max_prior: {
           type: 'number',
@@ -107,9 +107,13 @@ export function apply(ctx, config = {}) {
           type: 'number',
           description: '单条历史发言最多喂多少字（默认按配置，2000），过长截断并标注',
         },
+        stances: {
+          type: 'object',
+          description: 'debate 模式可选：成员名 -> 立场（如 {"甲":"正方：支持上线","乙":"反方：反对上线"}）；不传则核心按出场顺序自动正反交替分配并写进 prompt',
+        },
         confirmed: {
           type: 'boolean',
-          description: '预估超过默认上限（9 次调用/20000 token）时，用户已确认才填 true',
+          description: '触发确认门（出场 >3 位成员 / 预估 >9 次调用 / >20000 token）时，用户已确认出场名单与预估才填 true；未确认核心会零调用拒绝并返回预估',
         },
       },
       output: toolOutput,
@@ -126,6 +130,7 @@ export function apply(ctx, config = {}) {
           contextMaxPrior: args.context_max_prior,
           contextMaxCharsPerReply: args.context_max_chars_per_reply,
           confirmed: args.confirmed,
+          stances: args.stances,
         })
       },
     }),

@@ -78,3 +78,62 @@ test('localStorage 适配器实现 core 存储接口', () => {
     assert.ok(storage.includes(method), `缺少存储方法 ${method}`)
   }
 })
+
+// ---------- v0.5.1 GPT 审查修复回归 ----------
+test('v0.5.1 key 绑定：同名换 baseUrl 后旧 key 不可用，地址未变保留', async () => {
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  }
+  const { keyStore } = await import('../storage-local.js')
+  const member = { id: 'm-1', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com/v1' }
+  assert.equal(keyStore.set(member, 'secret-1'), true)
+  assert.equal(keyStore.get(member), 'secret-1')
+  // 导入配置同名同 ID 但换了地址：旧 key 绝不发给新地址
+  assert.equal(keyStore.get({ ...member, baseUrl: 'https://evil.example.com/v1' }), undefined)
+  // 尾斜杠差异不算换地址
+  assert.equal(keyStore.get({ ...member, baseUrl: 'https://api.deepseek.com/v1/' }), 'secret-1')
+  // 作废绑定
+  assert.deepEqual(keyStore.invalidateFor(['m-1']), ['DeepSeek'])
+  assert.equal(keyStore.get(member), undefined)
+  // 导入文件 key 只接受 ID+地址完全匹配的绑定条目
+  const r = keyStore.importBound({
+    'm-1': { key: 'secret-2', baseUrl: 'https://api.deepseek.com/v1', name: 'DeepSeek' },
+    'm-2': { key: 'secret-3', baseUrl: 'https://evil.example.com/v1', name: '冒充者' },
+  }, [member, { id: 'm-2', name: '冒充者', baseUrl: 'https://api.example.com/v1' }])
+  assert.deepEqual(r.accepted, ['DeepSeek'])
+  assert.deepEqual(r.rejected, ['冒充者'])
+  assert.equal(keyStore.get(member), 'secret-2')
+  // 旧版按名存的 key 迁移绑定当前地址；成员不存在的丢弃
+  store.set('ai-group-chat:keys', JSON.stringify({ DeepSeek: 'legacy-key', 幽灵: 'ghost-key' }))
+  keyStore.migrateLegacy([member])
+  assert.equal(keyStore.get(member), 'legacy-key')
+  assert.ok(!JSON.stringify(keyStore.all()).includes('ghost-key'))
+  // clearAll 如实返回
+  assert.equal(keyStore.clearAll(), true)
+  assert.equal(keyStore.get(member), undefined)
+  delete globalThis.localStorage
+})
+
+test('v0.5.1 SW 只清自己前缀缓存、动态请求不缓存、只缓存成功响应', () => {
+  const sw = read('sw.js')
+  assert.match(sw, /k\.startsWith\(CACHE_PREFIX\)/)
+  assert.match(sw, /SHELL_PATHS\.has\(url\.pathname\)/)
+  assert.match(sw, /res\.ok && res\.status === 200/)
+  assert.match(sw, /ai-group-chat-v0\.5\.1/)
+})
+
+test('v0.5.1 app 导入后刷新设置输入框并作废换地址旧 key，失败如实提示', () => {
+  const app = read('app.js')
+  assert.match(app, /function refreshSettingsInputs/)
+  // 导入分支调用刷新（防导入预算被旧输入框覆盖）
+  const importBlock = app.slice(app.indexOf("$('importFile').onchange"))
+  assert.match(importBlock, /refreshSettingsInputs\(\)/)
+  assert.match(importBlock, /invalidateFor/)
+  assert.match(importBlock, /旧 key 已作废/)
+  assert.match(app, /清除 key 失败/)
+  assert.match(app, /key 未保存/)
+  assert.match(app, /migrateLegacy/)
+})
