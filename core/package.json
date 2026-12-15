@@ -1,0 +1,15 @@
+{
+  "description": "AI 群聊独立核心引擎：多模型调度/主持规则/成本与预算/上下文/停止，平台无关，DSH 插件与手机 PWA 都是它的外壳（由 Happy 与 AI 助手奶蛙共同整理）",
+  "exports": {
+    ".": "./src/index.js",
+    "./storage-file": "./src/storage-file.js"
+  },
+  "license": "MIT",
+  "main": "src/index.js",
+  "name": "ai-group-chat-core",
+  "scripts": {
+    "test": "node --test test/core.test.mjs"
+  },
+  "type": "module",
+  "version": "0.5.0"
+}

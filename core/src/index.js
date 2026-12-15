@@ -1,0 +1,13 @@
+// AI群聊独立核心（平台无关，零宿主依赖）。
+// DSH 插件、独立 CLI、手机 PWA 都是套在这个核心上的外壳。
+// 注意：storage-file.js 是 Node 专用适配器，不从这里导出，
+// 避免浏览器外壳打包时拉入 node:fs；Node 外壳直接 import 它。
+
+export { createGroupChat } from './engine.js'
+export { MODES, isEnabled, resolveOnly, validateBaseUrl } from './members.js'
+export { buildPriorContext, toMarkdown, NO_FLUFF } from './context.js'
+export { estimateTokens, estimateDiscussion, monthKey } from './estimate.js'
+export { callMember, checkMember } from './provider.js'
+export { createMemoryStorage } from './storage-memory.js'
+
+export const CORE_VERSION = '0.5.0'

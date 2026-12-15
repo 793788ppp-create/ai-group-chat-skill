@@ -2,10 +2,10 @@
 name: ai-group-chat
 description: 搭建并主持一个真实 API 接入的多模型 AI 群聊空间：多个大模型（GPT、Gemini、DeepSeek、Grok、千问、Kimi、豆包、Claude 等）在同一话题里轮流发言、互相反驳，主持人负责调度、总结和控成本。用户说「建一个 AI 群聊」「让几个模型讨论一下」「AI 群聊空间」时使用。
 category: ai-tools
-version: v0.4.0
+version: v0.5.0
 ---
 
-# AI 群聊（v0.4.0）
+# AI 群聊（v0.5.0）
 
 > 最后核对日期：2026-12-16。文中模型名、价目、厂商规则均为时点信息，落地时以各厂商接口实际返回和官方文档为准，过期内容先核对再用。
 >
@@ -64,7 +64,21 @@ version: v0.4.0
 
 意图落入多行时按更具体的一行执行；意图不明且涉及真实调用时先确认（口径 a），不要猜。
 
-## 插件工具与行为（v0.4.0，共四个）
+## 架构：独立核心 + 外壳（v0.5.0）
+
+**不依赖 DSH。** 业务逻辑（调度、成本预估与预算、上下文上限、停止、成员管理、厂商调用）全部在独立核心 `core/` 里，平台无关：存储、fetch、key 全部由外壳注入，核心不读环境变量、不假设文件系统。DSH 只是外壳之一，换宿主不重写。
+
+| 部件 | 位置 | 说明 |
+|---|---|---|
+| 独立核心 | `core/` | 纯 JS 引擎（ESM），Node 与浏览器共用；存储适配器接口可换文件/localStorage/IndexedDB |
+| DSH 插件外壳 | `plugin/` | 薄适配层：把 DSH 四工具注册接到 core，key 读环境变量，数据存 `~/.dsh/` |
+| 手机 PWA 外壳 | `shells/pwa/` | 能装到手机桌面的正式外壳：全屏运行、离线打开界面，key 只存本机浏览器存储 |
+| 独立 CLI 外壳 | `shells/standalone/` | 验证外壳：无 DSH 直接跑讨论，证明核心独立 |
+| 打包 | `scripts/bundle.mjs` | `npm run bundle` 生成可单独分发的 `dist/dsh-ai-group-chat/` 与 `dist/pwa/`（含 core 副本） |
+
+手机软件路线：先 PWA（安卓/iPhone 都能添加到主屏幕），稳定后再打包安卓 APK；iOS 上架门槛高，PWA 先行。PWA 浏览器直连厂商可能被 CORS 拦截，如实说明见 `shells/pwa/README.md`，不假装全通。
+
+## 插件工具与行为（v0.5.0，共四个）
 
 | 工具 | 作用与关键语义 |
 |---|---|
@@ -155,7 +169,7 @@ e. **成员启停口径**：启停已由插件 `enabled` 字段实现（成员�
 
 成员失败先分级再处理：鉴权/模型不存在/限流/额度/需实名/空回复/截断/超时，各有判据与「谁处理」。汇报故障先说「严不严重、要不要用户动手」，再说细节，不贴原始报错吓人。完整分级表与 API 检测细则见 [references/troubleshooting.md](references/troubleshooting.md)。
 
-## 插件已实现 / 需助手或自建补（承诺对齐，v0.4.0）
+## 插件已实现 / 需助手或自建补（承诺对齐，v0.5.0）
 
 | 能力 | DSH 插件现状 |
 |---|---|
@@ -166,6 +180,8 @@ e. **成员启停口径**：启停已由插件 `enabled` 字段实现（成员�
 | 设置页成员/启停开关 | 与服务端 `enabled` 状态对齐；页面填的 key 只存浏览器 localStorage 供直连测试，不参与服务端调用 |
 | 专家会诊/匿名评审/共识决策 | 插件未原生支持，由主持人按 [references/discussion-modes.md](references/discussion-modes.md) 用 `only` 定向调用拼流程 |
 | 联网搜索/Word/论文/语音 | 插件未实现，需助手或自建空间补（见 [references/deployment.md](references/deployment.md)） |
+| 手机 PWA 外壳 | 已实现界面与核心复用（shells/pwa/）；真机安装/离线/CORS 直连未真机验证，如实标注于 shells/pwa/README.md |
+| 独立核心 | core/ 平台无关引擎，DSH 插件只是外壳之一；插件行为与 v0.4.0 一致（16 个 mock 测试全过） |
 
 ## references 索引（何时读哪份）
 

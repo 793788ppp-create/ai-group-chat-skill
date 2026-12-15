@@ -1,5 +1,5 @@
 {
-  "description": "AI 群聊：让多个大模型在同一话题里轮流发言、互相反驳，主持人调度并统计用量（由 Happy 与 AI 助手奶蛙共同整理）",
+  "description": "AI 群聊 DSH 插件外壳：业务逻辑在独立核心 core/，本包只是薄适配层（由 Happy 与 AI 助手奶蛙共同整理）",
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
@@ -21,9 +21,9 @@
   "files": [
     "index.js",
     "client.js",
-    "panel.html",
     "cordis.patch.yml",
-    "README.md"
+    "README.md",
+    "core/src"
   ],
   "keywords": [
     "dsh",
@@ -36,7 +36,7 @@
   "main": "index.js",
   "name": "dsh-ai-group-chat",
   "type": "module",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js"

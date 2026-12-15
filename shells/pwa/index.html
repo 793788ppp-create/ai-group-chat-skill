@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AI群聊</title>
+<meta name="theme-color" content="#181a20">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="AI群聊">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>AI群聊</h1>
+  <span id="usageBadge" class="badge" title="本月用量">本月 0 token</span>
+</header>
+<main>
+  <section id="view-chat" class="view active">
+    <div id="messages" aria-live="polite"></div>
+    <div class="composer">
+      <div class="row">
+        <label>模式
+          <select id="mode">
+            <option value="roundtable">圆桌（看前文接着聊）</option>
+            <option value="independent">独立回答（互不可见）</option>
+            <option value="debate">辩论（表态反驳）</option>
+            <option value="review">交叉审查（先独立后互查）</option>
+          </select>
+        </label>
+        <label id="roundsWrap" hidden>轮数
+          <select id="rounds"><option>1</option><option>2</option><option>3</option></select>
+        </label>
+      </div>
+      <div id="memberChips" class="chips" aria-label="指定成员（不选=全部启用成员）"></div>
+      <p class="hint">点成员名可 @ 指定（顺序即发言顺序）；不选 = 全部启用成员，超过 3 位先弹成本预估确认。</p>
+      <textarea id="topic" rows="3" placeholder="输入话题，话题会分别发给每位出场成员背后的厂商…"></textarea>
+      <p id="estimateLine" class="hint"></p>
+      <div class="row actions">
+        <button id="sendBtn" class="primary">开始讨论</button>
+        <button id="stopBtn" disabled>喊停</button>
+        <button id="summaryBtn" disabled>生成总结</button>
+      </div>
+    </div>
+  </section>
+  <section id="view-members" class="view">
+    <p class="notice">key 保存在本机浏览器存储（localStorage），只存你手机本地，不经过任何服务器。清除浏览器数据会一并清掉 key。</p>
+    <div id="memberList"></div>
+    <h2>添加成员</h2>
+    <div class="row">
+      <select id="presetSelect"></select>
+      <button id="addPresetBtn">按模板添加</button>
+    </div>
+    <details>
+      <summary>自定义成员（任意 OpenAI 兼容接口）</summary>
+      <form id="customForm">
+        <label>名字 <input name="name" required></label>
+        <label>接口地址 <input name="baseUrl" required placeholder="https://…/v1"></label>
+        <label>模型名 <input name="model" required></label>
+        <label>人设（可选） <input name="persona"></label>
+        <button class="primary" type="submit">添加</button>
+      </form>
+    </details>
+    <button id="checkBtn">检测全部启用成员（接口连通/模型存在）</button>
+    <div id="checkResult"></div>
+  </section>
+  <section id="view-settings" class="view">
+    <h2>预算与用量</h2>
+    <p id="monthlyLine"></p>
+    <label>月度 token 上限（0 = 不限，熔断不触发）
+      <input id="monthlyLimit" type="number" min="0" step="1000">
+    </label>
+    <label>每位成员单次输出上限（token）
+      <input id="maxTokens" type="number" min="50" step="50">
+    </label>
+    <button id="saveSettingsBtn" class="primary">保存设置</button>
+    <h2>key 管理</h2>
+    <p class="notice">key 保存在本机浏览器存储。换手机/清缓存前请自行备份；本应用没有云端找回。</p>
+    <button id="clearKeysBtn" class="danger">一键清除全部 key</button>
+    <h2>配置导出 / 导入</h2>
+    <label class="check"><input type="checkbox" id="exportWithKeys"> 导出时包含 key（危险：文件泄露等于 key 泄露）</label>
+    <div class="row">
+      <button id="exportBtn">导出配置</button>
+      <label class="fileBtn">导入配置 <input id="importFile" type="file" accept="application/json" hidden></label>
+    </div>
+    <p class="hint">默认导出不含 key，只含成员与设置。</p>
+    <h2>关于</h2>
+    <p class="hint">AI群聊 v0.5.0（未发布）。核心引擎与 DSH 插件共用同一份 core；本页是手机外壳。浏览器直连厂商接口可能被 CORS 拦截，说明见 shells/pwa/README.md。</p>
+  </section>
+</main>
+<nav>
+  <button data-view="chat" class="active">群聊</button>
+  <button data-view="members">成员</button>
+  <button data-view="settings">设置</button>
+</nav>
+<script type="module" src="app.js"></script>
+</body>
+</html>

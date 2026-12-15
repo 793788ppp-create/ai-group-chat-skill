@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // 离线文档一致性自查：只读本地 Markdown，不发网络请求、不需要 key。
-// 检查：相对链接可达、版本号 v0.4.0、核心规则/四工具/七模式关键词齐全。
+// 检查：相对链接可达、版本号 v0.5.0、核心规则/四工具/七模式/独立核心架构关键词齐全。
 import { readFileSync, existsSync, readdirSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,8 +28,8 @@ for (const rel of mdFiles) {
 
 // 2) 版本号
 for (const rel of ["SKILL.md", "README.md", "README.en.md"]) {
-  if (!readFileSync(join(root, rel), "utf8").includes("v0.4.0")) {
-    fail(`${rel} 未标注 v0.4.0`);
+  if (!readFileSync(join(root, rel), "utf8").includes("v0.5.0")) {
+    fail(`${rel} 未标注 v0.5.0`);
   }
 }
 
@@ -46,6 +46,8 @@ const required = [
   // 关键语义
   "空数组报错", "月度预算熔断", "ai-group-chat-usage.json", "enabled",
   "独立回答 + 交叉审查 + 主持人总结",
+  // 独立核心架构
+  "独立核心", "core/", "shells/pwa", "不依赖 DSH",
 ];
 for (const kw of required) {
   if (!skill.includes(kw)) fail(`SKILL.md 缺少关键词: ${kw}`);

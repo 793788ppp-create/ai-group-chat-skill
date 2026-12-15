@@ -23,10 +23,15 @@ window.__ModuleLoader__.load({
     const EXAMPLES = ['让几个模型讨论要不要读研', '让它们辩论：本地跑模型还是用云端 API']
 
     function loadMembers() {
-      try { return JSON.parse(localStorage.getItem(LS_KEY) || '[]') } catch { return [] }
+      try { return JSON.parse(localStorage.getItem(LS_KEY) || '[]') } catch (err) {
+        console.error('[ai-group-chat] 本页成员草稿读取失败，按空名单处理。错误原文：', err)
+        return []
+      }
     }
     function saveMembers(v) {
-      try { localStorage.setItem(LS_KEY, JSON.stringify(v)) } catch {}
+      try { localStorage.setItem(LS_KEY, JSON.stringify(v)) } catch (err) {
+        console.error('[ai-group-chat] 本页成员草稿保存失败（浏览器存储可能已满或被禁用）。错误原文：', err)
+      }
     }
 
     function Page() {
@@ -167,9 +172,19 @@ window.__ModuleLoader__.load({
 
       return h('div', { style: S.page },
         h('h2', { style: S.title }, 'AI 群聊设置'),
+        // 显著标注：DSH client 侧没有可调用服务端工具的通道，本页与服务端无同步
+        h('div', {
+          style: {
+            border: `1px solid ${T.bad}`, borderLeft: `4px solid ${T.bad}`, borderRadius: 14,
+            padding: '12px 16px', marginBottom: 16, fontSize: 13, lineHeight: 1.6, color: T.text,
+            background: T.card,
+          },
+        },
+          h('b', null, '⚠️ 本页只是本地草稿与标记，不影响服务端工具。'),
+          '下面的成员名单、启停开关、群聊模式开关、预算都只存在你自己的浏览器里，与服务端成员名单（~/.dsh/ai-group-chat-members.json）没有同步；服务端名单以主对话里查到的为准。停用/启用成员请在主对话里说，由成员工具执行；本页成员想同步到服务端，用「复制同步文本」粘贴到主对话。'),
         members.length ? null : h('p', { style: S.hint }, '添加第一位成员后开始群聊，key 只存在你自己的浏览器里。'),
         h('div', { style: S.card },
-          h('div', { style: S.cardTitle }, '成员'),
+          h('div', { style: S.cardTitle }, '成员（本页草稿，与服务端名单无同步）'),
           members.length
             ? members.map((m, i) => h('div', { key: i, style: S.member },
                 h('span', { style: { minWidth: 0, overflowWrap: 'anywhere', opacity: m.enabled === false ? 0.5 : 1 } },
@@ -254,8 +269,12 @@ window.__ModuleLoader__.load({
             register()
           }
         } catch (err) {
-          console.warn('[ai-group-chat] 侧边栏页面注册失败，请升级 DSH 或改用 panel.html', err)
-          try { register() } catch {}
+          console.error('[ai-group-chat] 侧边栏页面注册失败，请升级 DSH 后重试。错误原文：', err)
+          try {
+            register()
+          } catch (err2) {
+            console.error('[ai-group-chat] 侧边栏页面重试注册仍失败，设置页入口不可用（服务端工具不受影响）。错误原文：', err2)
+          }
         }
       },
     }

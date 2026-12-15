@@ -4,14 +4,21 @@
 
 一个让 AI 助手搭建并主持「真实 API 接入的多模型群聊空间」的 skill：GPT、Gemini、DeepSeek、Grok、千问、Kimi、豆包、Claude 等模型在同一话题里轮流发言、互相反驳，主持人调度顺序、总结分歧、统计 token 与费用。也可以添加任意 OpenAI 兼容接口的模型。
 
-本仓库包含三部分：
+## 架构：独立核心 + 外壳（v0.5.0）
+
+**不依赖 DSH。** 业务逻辑全部在独立核心 `core/`（平台无关，存储/fetch/key 由外壳注入）；DSH 插件、手机 PWA、独立 CLI 都是套在核心上的外壳，换宿主不重写。手机路线：先 PWA 装到桌面，稳定后再打包安卓 APK。
+
+本仓库包含：
 
 - **SKILL.md**：给 AI 助手看的核心手册（核心规则、意图触发表、主持人规范、模式与成本要点），细节拆到 `references/` 分册，SKILL.md 里写清何时读哪份。
 - **references/**：主持规范、讨论模式、调度、成本与预算、上下文与记忆、隐私与密钥、异常处理、自建部署、厂商适配九份分册。
 - **evals/**：行为评测集（场景清单 + 预期行为 + 人工评测步骤；插件行为走 mock 测试，零真实请求），附离线文档自查脚本 `evals/check-docs.mjs`。
-- **plugin/**：DeepSeek Harness（DSH）原生插件 `dsh-ai-group-chat`。装好后 DSH 侧边栏有「AI 群聊设置」入口，点开页面可填成员做浏览器直连测试；正式群聊在主对话用服务端工具（key 走环境变量）。页面成员启停开关与服务端 `enabled` 状态对齐；页面填的 key 只存浏览器 localStorage 供直连测试，不参与服务端调用。另有独立页面 `plugin/panel.html`，下载双击打开即可。
+- **core/**：独立核心引擎（调度/成本与预算/上下文/停止/成员管理），见 `core/README.md`。
+- **shells/pwa/**：手机 PWA 外壳，能装到手机桌面全屏运行，key 只存本机；部署与 CORS 说明见 `shells/pwa/README.md`。
+- **shells/standalone/**：独立 CLI 验证外壳，无 DSH 直接跑讨论。
+- **plugin/**：DeepSeek Harness（DSH）插件外壳（薄适配层，逻辑在 core） `dsh-ai-group-chat`。装好后 DSH 侧边栏有「AI 群聊设置」入口，点开页面可填成员做浏览器直连测试；正式群聊在主对话用服务端工具（key 走环境变量）。设置页是**本地草稿与标记**：成员名单/启停开关/预算只存浏览器 localStorage，与服务端成员名单无同步、不影响服务端工具（DSH client 侧无调用服务端工具的通道，页面顶部有显著标注）；服务端启停请在主对话里说。页面填的 key 只存浏览器 localStorage 供直连测试，不参与服务端调用。仓库另有独立静态页 `plugin/panel.html`（不随插件包发布、DSH 内打不开，从仓库下载双击打开）。
 
-## 插件工具（v0.4.0，共四个）
+## 插件工具（v0.5.0，共四个）
 
 | 工具 | 作用 |
 |---|---|
@@ -20,7 +27,7 @@
 | `ai_group_chat_members` | 成员管理：添加任意模型、删除成员、列出成员、**启用/停用成员（enable/disable，停用后发言与检测都跳过）**；key 只填环境变量名，人设用户自己写、不预设 |
 | `ai_group_chat_stop` | 喊停：调用后不再发起新调用，已发言内容正常返回并标注已停止 |
 
-另有三项 v0.4.0 行为：
+另有三项行为（v0.4.0 引入，v0.5.0 迁入 core 后保持不变）：
 
 - **月度预算熔断已真实现**：用量存 `~/.dsh/ai-group-chat-usage.json` 按月分桶，可设月度 token 上限，超限拒绝新调用（上限 0 = 不限、熔断不触发）。
 - **上下文上限**：辩论/圆桌喂给成员的是话题 + 最近若干条完整发言 + 更早截断提示，原始记录保留可查。
@@ -58,7 +65,11 @@
 
 ### 作为 DSH 插件
 
+v0.5.0 起插件是薄适配层、依赖仓库根目录的 `core/`，单独装 `plugin/` 子目录会缺核心。先打包再装打包产物：
+
 ```bash
+npm run bundle   # 生成 dist/dsh-ai-group-chat/（含 core 副本）与 dist/pwa/
+# 然后把 dist/dsh-ai-group-chat/ 作为插件目录安装；旧版（v0.4.0 及以前）可用：
 dsh plugin --profile web add "github:793788ppp-create/ai-group-chat-skill#path:/plugin"
 # 桌面端把 web 换成 desktop；生产使用锁定具体 commit，不要跟 main 漂移：
 # dsh plugin --profile desktop add "github:793788ppp-create/ai-group-chat-skill@<commit>#path:/plugin"
@@ -78,6 +89,8 @@ DSH 仍在快速迭代；已有第三方插件商店（如 dshmarket / DSH 插�
 
 ## 状态
 
+v0.5.0：抽独立核心 core/（平台无关，存储/fetch/key 注入），DSH 插件改薄适配层，新增手机 PWA 外壳（shells/pwa/，可装到桌面）与独立 CLI 验证外壳，npm run bundle 打包分发。插件行为与 v0.4.0 一致（16 个 mock 测试全过，另加 core 10 个 + PWA 静态自查 6 个）。未发布；PWA 真机安装/离线/CORS 直连未真机验证。
+
 v0.4.0：文档重构为 SKILL.md 核心入口 + references/ 九分册 + evals/ 行为评测集；插件新增 independent/review 模式、stop 喊停工具、成员 enable/disable 启停、月度预算熔断真实现（用量按月分桶）、上下文上限与截断提示、only 空数组/不存在成员报错语义；成本示例修正为 8 成员×3 轮约 24 万 token 量级；默认成员口径改为实话（默认全员、超 3 位先确认）。插件真机验证进度以 `plugin/README.md` 为准。
 
 v0.3.0：适配 DeepSeek V4.1-Flash-1214（deepseek-flash 名不变）、engines.dsh/manifestVersion 声明、成员持久化、429 退避、预算估算兜底、发送前预估确认。已在 DSH 0.2.2-rc.5 真机验证加载；0.3.0 线已声明兼容范围但尚未真机实测。
@@ -86,9 +99,9 @@ v0.2.0：skill 手册 v2 + 插件三工具 + 侧边栏「AI 群聊设置」页�
 
 ## 风险说明（装前必读）
 
-- **版本**：在 DSH 0.2.2-rc.5 验证过加载；旧版本工具格式可能不同，装前先升级 DSH。v0.4.0 新行为的真机验证进度见 `plugin/README.md`，未验证前不要当作已实测。
+- **版本**：在 DSH 0.2.2-rc.5 验证过加载；旧版本工具格式可能不同，装前先升级 DSH。v0.4.0/v0.5.0 新行为的真机验证进度见 `plugin/README.md`，未验证前不要当作已实测。
 - **key 存储**：页面 key 明文存浏览器 localStorage，只填额度受限的 key，别用主账号 key。服务端工具只读环境变量。
 - **数据外发**：话题会分别发给每个出场成员背后的厂商，敏感内容慎入群聊，发送前先确认。
 - **费用**：辩论模式调用次数 = 成员数 × 轮数、输入超线性增长（8×3 轮约 24 万 token 量级）；月度熔断按 token 上限拦截，但上限设 0 等于不限，请设上限。
 - **版本锁定**：生产使用请锁定具体 commit，不要跟 main 分支自动更新。
-- **panel.html**：浏览器直连厂商可能跨域失败，不要关浏览器安全策略绕过；正式用插件版（服务端代发）。
+- **panel.html**：独立静态页，不随插件包发布、DSH 内打不开（404），从仓库下载双击打开；浏览器直连厂商可能跨域失败，不要关浏览器安全策略绕过；正式用插件版（服务端代发）。
