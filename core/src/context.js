@@ -40,7 +40,7 @@ export function toMarkdown(topic, results) {
   const lines = [`# 群聊纪要：${topic}`, '']
   for (const r of results) {
     lines.push(`## ${r.member}${r.round ? `（第 ${r.round} 轮）` : ''}`)
-    lines.push(r.ok ? r.reply : `（发言失败：${r.error}）`)
+    lines.push(r.ok ? r.reply : r.skipped ? `（已跳过未调用：${r.error}）` : `（发言失败：${r.error}）`)
     if (r.usage) lines.push(`> 用量 ${r.usage.total_tokens ?? '?'} tokens`)
     lines.push('')
   }

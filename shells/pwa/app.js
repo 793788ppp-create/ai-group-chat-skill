@@ -1,7 +1,9 @@
 // AI群聊手机外壳（PWA）：界面层，业务全部调用 core 引擎。
-// key 只存本机浏览器存储（见 storage-local.js），不经过任何服务器。
+// key 只存本机浏览器存储（见 storage-local.js），不经本项目应用服务器中转；
+// 直连时浏览器将 key 发给成员配置的厂商接口。
 import { createGroupChat } from '../../core/src/index.js'
-import { createLocalStorageAdapter, keyStore, settingsStore, normalizeBaseUrl } from './storage-local.js'
+import { createLocalStorageAdapter, keyStore, settingsStore, validateImportPayload, applyImport } from './storage-local.js'
+import { allSelection, toggleSelection, removeFromSelection, isEmptySelection, selectionOnly, selectionLabel } from './selection.js'
 import { PRESETS } from './presets.js'
 
 const $ = (id) => document.getElementById(id)
@@ -19,7 +21,9 @@ function buildChat() {
   })
 }
 
-let selectedNames = [] // @ 指定顺序；空 = 全部启用成员
+// 出场名单：all=未指定（默认全部启用成员）；subset=主动指定子集
+// （顺序即发言顺序），子集为空是「空选」——绝不恢复全员，发送零调用拒绝
+let selection = allSelection()
 let lastDiscussion = null
 let discussing = false
 
@@ -37,15 +41,116 @@ function addMessage(who, body, meta = '', cls = '') {
   $('messages').scrollTop = $('messages').scrollHeight
   return div
 }
+// 月度栏持续展示待核对额：每次刷新都读账本（monthlyUsage +
+// listUnknown），刷新页面/重开应用后仍在，不是只在讨论结果里闪现。
+// 待核对 = 请求状态未确认（已发出但未收到响应、费用未知），按预留
+// 估值占用额度；有限月限时核销/释放前一直占用、跨场次不重复放行。
 async function refreshUsage() {
   const u = await chat.monthlyUsage()
-  $('usageBadge').textContent = `本月 ${u.monthlyUsedTokens} token` +
-    (u.monthlyBudgetTokens ? ` / 上限 ${u.monthlyBudgetTokens}` : '')
-  $('monthlyLine').textContent = `${u.usageMonth} 已用 ${u.monthlyUsedTokens} token` +
-    (u.monthlyBudgetTokens
-      ? `，月度上限 ${u.monthlyBudgetTokens}，超限将拒绝新调用。`
-      : '，未设月度上限（熔断不触发）。') +
-    (u.usageWarning ? ` ${u.usageWarning}` : '')
+  const unknown = u.monthlyUnknownTokens ?? 0
+  $('usageBadge').textContent = (u.monthlyUsedTokens === null
+    ? '本月用量未知（账本异常）'
+    : `本月 ${u.monthlyUsedTokens} token`) +
+    (u.monthlyBudgetTokens ? ` / 上限 ${u.monthlyBudgetTokens}` : '') +
+    (unknown > 0 ? ` · 待核对 ${unknown}` : '')
+  $('monthlyLine').textContent = (u.monthlyUsedTokens === null
+    ? `${u.usageMonth} 用量未知（账本异常，见下方提示）。`
+    : `${u.usageMonth} 已用 ${u.monthlyUsedTokens} token` +
+      (u.monthlyBudgetTokens
+        ? `，月度上限 ${u.monthlyBudgetTokens}，超限将拒绝新调用。`
+        : '，未设月度上限（熔断不触发）。')) +
+    (unknown > 0
+      ? `另有请求状态未确认的待核对 ${unknown} token（${u.monthlyUnknownCalls} 笔）` +
+        (u.monthlyBudgetTokens
+          ? '占用月度额度，核销/释放前一直占用。'
+          : '（未设月限时不挡调用，但费用未知，请核对厂商账单后核销/释放）。')
+      : '') +
+    (u.ledgerError ? ` ${u.ledgerError}` : u.usageWarning ? ` ${u.usageWarning}` : '')
+  await renderUnknownList(u)
+}
+
+// 待核对明细与核销入口：逐笔列出（全部月份，跨月遗留也看得见），
+// charge 按实际 token 补记入账（可填厂商账单实际值，留空用记录
+// 已知实际值/预留估值），release 确认未收费后释放占用。
+// 重复核销同一笔提示已核销、不重复计（核心幂等）。
+async function renderUnknownList(usage) {
+  const line = $('unknownLine')
+  const list = $('unknownList')
+  if (!line || !list) return
+  const r = await chat.listUnknown()
+  if (!r.ok) {
+    line.textContent = `待核对明细读取失败：${r.error ?? '账本异常'}`
+    list.innerHTML = ''
+    return
+  }
+  const records = r.records ?? []
+  if (!records.length) {
+    line.textContent = '暂无待核对。请求状态未确认（已发出但未收到响应、费用未知）的调用会出现在这里；' +
+      '有限月限时它会占用额度，直到你核对厂商账单后核销/释放。'
+    list.innerHTML = ''
+    return
+  }
+  line.textContent = `共 ${records.length} 笔、占用估值合计 ${r.totalUnknownTokens} token` +
+    '（请求状态未确认：费用未知，不是已扣费）。请先到厂商控制台核对实际账单：' +
+    '厂商收了费就填实际 token 点「补记入账」，确认没收费点「释放占用」。' +
+    (usage?.monthlyBudgetTokens ? '有限月限下，核销/释放前这些额度一直被占用。' : '')
+  list.innerHTML = ''
+  for (const rec of records) {
+    const div = document.createElement('div')
+    div.className = 'member unknown-item'
+    const when = rec.at ? new Date(rec.at).toLocaleString() : '时间未知（旧版遗留）'
+    const defaultActual = rec.actualTokens ?? rec.tokens
+    div.innerHTML = `
+      <div class="head"><span class="name">${esc(rec.member ?? '未知成员')}</span>
+      <span class="badge">待核对 ${esc(rec.tokens)} token</span></div>
+      <div class="sub">${esc(rec.month ?? '')} · ${esc(when)} · 编号 ${esc(rec.id)}</div>
+      ${rec.reason ? `<div class="sub">${esc(rec.reason)}</div>` : ''}
+      ${rec.actualTokens !== undefined
+        ? `<div class="sub">已知实际用量 ${esc(rec.actualTokens)} token（结算写入失败转待处理）</div>` : ''}
+      <label>厂商账单实际 token（补记入账时用，留空按 ${esc(defaultActual)}）
+        <input class="actualInput" type="number" min="0" step="1" placeholder="${esc(defaultActual)}">
+      </label>
+      <div class="ops">
+        <button data-op="charge">补记入账（charge）</button>
+        <button data-op="release">释放占用（release）</button>
+      </div>`
+    const input = div.querySelector('.actualInput')
+    const buttons = div.querySelectorAll('button')
+    const reconcile = async (action) => {
+      let actualTokens
+      if (action === 'charge') {
+        const raw = input.value.trim()
+        if (raw !== '') {
+          actualTokens = Number(raw)
+          if (!Number.isFinite(actualTokens) || actualTokens < 0) {
+            alert('实际 token 必须是非负数字，未核销、占用不变。')
+            return
+          }
+        }
+        if (!confirm(`按 ${actualTokens ?? defaultActual} token 补记入账（转入本月已结算）？` +
+          '请先确认已核对厂商账单；入账额可以超过月度上限（真实费用如实记，不做假账）。')) return
+      } else if (!confirm('确认厂商没有为这次请求收费，释放这笔待核对占用？释放后不入账。')) return
+      buttons.forEach((b) => { b.disabled = true })
+      try {
+        const result = await chat.reconcileUnknown({
+          id: rec.id, action,
+          ...(actualTokens !== undefined ? { actualTokens } : {}),
+        })
+        if (!result.ok) {
+          alert(`核销失败：${result.error ?? '未知错误'}（占用不变，可重试）`)
+        } else if (result.alreadyResolved) {
+          alert('该笔待核对已核销过，本次未重复计账。')
+        } else {
+          alert(result.note ?? '已核销。')
+        }
+      } finally {
+        await refreshUsage()
+      }
+    }
+    div.querySelector('[data-op=charge]').onclick = () => reconcile('charge')
+    div.querySelector('[data-op=release]').onclick = () => reconcile('release')
+    list.appendChild(div)
+  }
 }
 
 // ---------- 成员 ----------
@@ -56,14 +161,12 @@ async function renderMembers() {
   for (const m of members) {
     const chip = document.createElement('button')
     chip.type = 'button'
-    chip.className = 'chip' + (selectedNames.includes(m.name) ? ' selected' : '') +
+    chip.className = 'chip' + (selection.mode === 'subset' && selection.names.includes(m.name) ? ' selected' : '') +
       (m.enabled ? '' : ' disabled')
     chip.textContent = m.name + (m.keySet ? '' : '（无key）')
     chip.onclick = () => {
       if (!m.enabled) { alert(`成员 ${m.name} 已停用，先在成员页启用。`); return }
-      selectedNames = selectedNames.includes(m.name)
-        ? selectedNames.filter((n) => n !== m.name)
-        : [...selectedNames, m.name]
+      selection = toggleSelection(selection, m.name)
       renderMembers()
       updateEstimate()
     }
@@ -72,6 +175,9 @@ async function renderMembers() {
   if (!members.length) {
     $('memberChips').innerHTML = '<span class="hint">还没有成员：去「成员」页按模板添加并填 key。</span>'
   }
+  // 名单状态明示：未指定全员 / 主动指定子集 / 空选，三者界面可区分
+  $('selectionLine').textContent = selectionLabel(
+    selection, members.filter((m) => m.enabled).map((m) => m.name))
   // 成员列表
   $('memberList').innerHTML = ''
   for (const m of members) {
@@ -109,14 +215,15 @@ async function renderMembers() {
     }
     div.querySelector('[data-op=toggle]').onclick = async () => {
       await chat.manageMembers({ action: m.enabled ? 'disable' : 'enable', name: m.name })
-      if (m.enabled) selectedNames = selectedNames.filter((n) => n !== m.name)
+      // 停用最后一个被选中者后保持空选，绝不恢复全员
+      if (m.enabled) selection = removeFromSelection(selection, m.name)
       renderMembers(); updateEstimate()
     }
     div.querySelector('[data-op=remove]').onclick = async () => {
       if (!confirm(`删除成员 ${m.name}？其本机 key 也会一并清除。`)) return
       await chat.manageMembers({ action: 'remove', name: m.name })
       keyStore.set(m, null)
-      selectedNames = selectedNames.filter((n) => n !== m.name)
+      selection = removeFromSelection(selection, m.name)
       renderMembers(); updateEstimate()
     }
     $('memberList').appendChild(div)
@@ -134,10 +241,13 @@ async function seedPresetsIfEmpty() {
 
 // ---------- 讨论 ----------
 function currentOnly() {
-  return selectedNames.length ? [...selectedNames] : undefined
+  return selectionOnly(selection)
 }
+const EMPTY_SELECTION_MSG = '未选成员：当前是空选状态（已指定 0 位），不会自动恢复全员。' +
+  '请点成员名重新选择，或点「全部启用成员」恢复默认。本次零调用。'
 async function updateEstimate() {
   const topic = $('topic').value.trim()
+  if (isEmptySelection(selection)) { $('estimateLine').textContent = EMPTY_SELECTION_MSG; return }
   if (!topic) { $('estimateLine').textContent = ''; return }
   const preview = await chat.previewEstimate({
     topic, only: currentOnly(), mode: $('mode').value,
@@ -152,13 +262,19 @@ async function startDiscussion() {
   const topic = $('topic').value.trim()
   if (!topic || discussing) return
   const mode = $('mode').value
+  if (isEmptySelection(selection)) {
+    addMessage('系统', EMPTY_SELECTION_MSG, '', 'system failed')
+    return
+  }
   const only = currentOnly()
   const preview = await chat.previewEstimate({ topic, only, mode, rounds: Number($('rounds').value) })
   if (!preview.ok) { addMessage('系统', preview.error, '', 'system failed'); return }
-  // 核心规则：超过 3 位成员 / 超默认上限，先弹成本预估确认
-  const needConfirm = preview.members.length > 3 ||
+  // 确认规则与核心一致：debate 任何规模先确认；其余超过 3 位成员 /
+  // 超过 9 次调用 / 预估超过 20000 token 先弹成本预估确认
+  const needConfirm = mode === 'debate' || preview.members.length > 3 ||
     preview.estimate.calls > 9 || preview.estimate.estTotalTokensMax > 20000
   if (needConfirm && !confirm(
+    `${mode === 'debate' ? '辩论模式（debate）任何规模都需先确认。\n' : ''}` +
     `出场成员（${preview.members.length} 位）：${preview.members.join('、')}\n` +
     `预估 ${preview.estimate.calls} 次调用，token 上限约 ${preview.estimate.estTotalTokensMax}。\n` +
     '话题会分别发给每位成员背后的厂商并真实扣费。确认开始？')) return
@@ -167,13 +283,15 @@ async function startDiscussion() {
   $('sendBtn').disabled = true
   $('stopBtn').disabled = false
   $('summaryBtn').disabled = true
-  addMessage('我', topic, `模式：${mode}${only ? '；指定：' + only.join('、') : '；全部启用成员'}`)
+  addMessage('我', topic, `模式：${mode}${only ? '；已指定：' + only.join('、') : '；全部启用成员（未指定）'}`)
   const thinking = addMessage('系统', '成员发言中…（串行发言，可喊停）', '', 'system')
   try {
     const result = await chat.discuss({
       topic, only, mode,
       rounds: Number($('rounds').value),
-      confirmed: true, // 上面已按规则确认；核心仍会做月度熔断检查
+      // 只有上面真的弹过确认且用户点了确认才传 true，不替用户预确认；
+      // 核心仍会做确认门与月度熔断/预留检查
+      confirmed: needConfirm,
       onResult: (r) => {
         addMessage(
           r.member + (r.round ? `（第 ${r.round} 轮）` : ''),
@@ -194,6 +312,10 @@ async function startDiscussion() {
       if (result.budgetHit) notes.push('单次预算熔断已触发，后续成员未再调用。')
       if (result.monthlyBudgetHit) notes.push(result.stopNote ?? '月度预算熔断已触发。')
       if (result.failureCount) notes.push(`本轮成功 ${result.successCount}、失败 ${result.failureCount}，失败原因见上方各成员消息。`)
+      if (result.monthlyUnknownTokens > 0) {
+        notes.push(`请求状态未确认的待核对共 ${result.monthlyUnknownTokens} token 占用额度，` +
+          '请到「设置」页待核对区核对厂商账单后核销/释放。')
+      }
       if (result.contextTruncated) notes.push('历史上下文已按上限截断（原始记录保留在本页）。')
       if (result.usageWarning) notes.push(result.usageWarning)
       addMessage('系统',
@@ -206,7 +328,9 @@ async function startDiscussion() {
     discussing = false
     $('sendBtn').disabled = false
     $('stopBtn').disabled = true
-    refreshUsage()
+    chat = buildChat() // 采用讨论期间其他页面保存/导入的最新设置
+    refreshSettingsInputs()
+    refreshUsage(); updateEstimate()
   }
 }
 
@@ -247,6 +371,10 @@ $('mode').onchange = () => {
 }
 $('rounds').onchange = updateEstimate
 $('topic').oninput = updateEstimate
+$('selectAllBtn').onclick = () => {
+  selection = allSelection()
+  renderMembers(); updateEstimate()
+}
 $('sendBtn').onclick = startDiscussion
 $('stopBtn').onclick = async () => {
   await chat.stop({ reason: '用户喊停' })
@@ -282,8 +410,13 @@ $('customForm').onsubmit = async (e) => {
   renderMembers(); updateEstimate()
 }
 $('checkBtn').onclick = async () => {
+  if (isEmptySelection(selection)) {
+    $('checkResult').innerHTML = `<p class="hint">${esc(EMPTY_SELECTION_MSG)}</p>`
+    return
+  }
   $('checkResult').innerHTML = '<p class="hint">检测中…</p>'
-  const r = await chat.check({})
+  // 检测传递指定名单：已指定子集只检测子集，未指定才检测全部启用成员
+  const r = await chat.check({ only: currentOnly() })
   if (!r.ok && r.error) {
     $('checkResult').innerHTML = `<p class="hint">${esc(r.error)}</p>`
     return
@@ -305,15 +438,50 @@ function refreshSettingsInputs() {
   $('maxTokens').value = s.maxTokensPerMember ?? 800
 }
 refreshSettingsInputs()
+// 订阅其他标签页的设置变化（保存/导入都会写 settings）：同步输入框、
+// 显示与预览，并重建引擎采用最新限额；讨论进行中不换引擎（预留时
+// 适配器锁内读最新限额兜底，下一笔即受限），讨论结束再重建。
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== null && e.key !== 'ai-group-chat:settings'
+      && e.key !== 'ai-group-chat:members' && e.key !== 'ai-group-chat:usage') return
+    refreshSettingsInputs()
+    if (!discussing) chat = buildChat()
+    renderMembers(); refreshUsage(); updateEstimate()
+  })
+}
 $('saveSettingsBtn').onclick = () => {
+  // 月限输入先校验：空值/负数/非数字绝不把已有有效限额改成不限
+  // （GPT v0.5.4 复审 P0-2）；非法时保留原值、恢复输入框并报错，
+  // 只允许明确输入 0 解除限制。本回调保持自包含（测试会提取执行）。
+  const prev = settingsStore.get()
+  const rawLimit = String($('monthlyLimit').value ?? '').trim()
+  const limit = rawLimit === '' ? NaN : Number(rawLimit)
+  const rawMax = String($('maxTokens').value ?? '').trim()
+  const maxTokens = rawMax === '' ? NaN : Number(rawMax)
+  const problems = []
+  if (!Number.isFinite(limit) || limit < 0) {
+    problems.push('月度上限必须是非负数字（明确填 0 才是不限），空值/负数不会清除已有上限')
+  }
+  if (!Number.isFinite(maxTokens) || maxTokens < 50) {
+    problems.push('单成员输出上限必须是至少 50 的数字')
+  }
+  if (problems.length) {
+    $('monthlyLimit').value = prev.monthlyBudgetTokens ?? 0
+    $('maxTokens').value = prev.maxTokensPerMember ?? 800
+    alert(`设置未保存：${problems.join('；')}。已保留原设置（月度上限 ${prev.monthlyBudgetTokens ?? 0}）。`)
+    return
+  }
   const ok = settingsStore.set({
-    monthlyBudgetTokens: Math.max(0, Number($('monthlyLimit').value) || 0),
-    maxTokensPerMember: Math.max(50, Number($('maxTokens').value) || 800),
+    monthlyBudgetTokens: limit,
+    maxTokensPerMember: maxTokens,
   })
   if (!ok) { alert('设置保存失败：本机存储写入异常（可能空间不足），设置未生效。'); return }
   chat = buildChat()
   refreshUsage(); updateEstimate()
-  alert('设置已保存。')
+  alert(limit === 0
+    ? '设置已保存。注意：月度上限为 0 = 不限，熔断不会触发。'
+    : '设置已保存。')
 }
 $('clearKeysBtn').onclick = () => {
   if (!confirm('清除本机保存的全部 key？此操作不可恢复。')) return
@@ -324,11 +492,16 @@ $('clearKeysBtn').onclick = () => {
     : '清除 key 失败：本机存储异常，key 可能仍在。请到浏览器设置里清除本站数据后重试。')
 }
 $('exportBtn').onclick = async () => {
+  // 默认不导出密钥；明文备份是用户显式选择的风险操作：
+  // 必须主动勾选 + 两次确认 + 警告，助手/界面不得替用户勾选
   const withKeys = $('exportWithKeys').checked
-  if (withKeys && !confirm('警告：导出文件将包含全部 key 明文，文件泄露等于 key 泄露。确认导出？')) return
+  if (withKeys) {
+    if (!confirm('警告：你勾选了明文备份，导出文件将包含全部 key 明文，文件泄露等于 key 泄露。确认导出？')) return
+    if (!confirm('再次确认：文件含全部 key 明文，请只存在自己掌控的位置，不要发给任何人或上传网盘。仍要导出？')) return
+  }
   const members = (await chat.listMembers()).map(({ keySet, ...m }) => m)
   const payload = {
-    app: 'ai-group-chat', version: '0.5.1', exportedAt: new Date().toISOString(),
+    app: 'ai-group-chat', version: '0.5.5', exportedAt: new Date().toISOString(),
     members, settings: settingsStore.get(),
     ...(withKeys ? { keys: keyStore.all() } : {}),
   }
@@ -338,66 +511,94 @@ $('exportBtn').onclick = async () => {
   a.download = `ai-group-chat-config${withKeys ? '-with-keys' : ''}.json`
   a.click()
   URL.revokeObjectURL(a.href)
+  $('exportWithKeys').checked = false // 导出后自动取消勾选，防下次误带 key
+  alert(withKeys
+    ? '已导出明文备份（含全部 key 明文），请妥善保管该文件。'
+    : '已导出配置（不含 key）。')
 }
 $('importFile').onchange = async (e) => {
   const file = e.target.files[0]
   if (!file) return
   try {
-    const payload = JSON.parse(await file.text())
-    if (!Array.isArray(payload.members)) throw new Error('格式不对')
-    if (!confirm(`导入将覆盖当前 ${payload.members.length} 位成员配置${payload.keys ? '并写入文件中的 key' : ''}，确认？`)) return
-    // key 绑定核对：同名/同 ID 成员若 baseUrl 变了，旧 key 作废需重新填，
-    // 绝不把旧地址授权的 key 发给新地址；地址未变的保留
+    let payload
+    try {
+      payload = JSON.parse(await file.text())
+    } catch {
+      alert('导入失败：文件不是有效的 JSON，未写入任何内容。')
+      return
+    }
+    // 先逐项校验（成员字段/重复名与 ID/地址/设置数值），
+    // 任一不合规整体拒绝并列明，零写入
+    const validation = validateImportPayload(payload)
+    if (!validation.ok) {
+      alert(`导入已整体拒绝，未写入任何内容：\n${validation.errors.join('\n')}`)
+      return
+    }
     const oldMembers = await chat.listMembers()
-    const imported = payload.members.map((m) => ({ ...m }))
-    const invalidatedIds = []
-    for (const m of imported) {
-      const old = oldMembers.find((o) => (m.id && o.id === m.id) || o.name === m.name)
-      if (old && normalizeBaseUrl(old.baseUrl) !== normalizeBaseUrl(m.baseUrl)) {
-        if (old.id) invalidatedIds.push(old.id)
-        if (m.id && m.id !== old.id) invalidatedIds.push(m.id)
-        m.id = m.id ?? old.id
-      } else if (old && !m.id) {
-        m.id = old.id // 地址未变：沿用旧 ID，key 绑定继续有效
-      }
-    }
-    const adapter = createLocalStorageAdapter()
-    if (!adapter.saveMembers(imported)) throw new Error('保存成员失败')
-    const invalidatedNames = keyStore.invalidateFor(invalidatedIds)
-    if (payload.settings) settingsStore.set(payload.settings)
-    let keyNote = ''
-    if (payload.keys) {
-      // 文件里的 key 只接受与导入成员 ID+baseUrl 完全匹配的绑定条目
-      const r = keyStore.importBound(payload.keys, imported)
-      if (!r.ok) keyNote += '文件中的 key 写入本机存储失败。'
-      if (r.rejected.length) {
-        keyNote += `文件中有 ${r.rejected.length} 条 key 与成员地址不匹配已拒绝（${r.rejected.join('、')}），请手动重新填写。`
-      }
-    }
+    const settingsNote = payload.settings
+      ? `；设置将更新（月度上限 ${payload.settings.monthlyBudgetTokens ?? '不变'}、单成员上限 ${payload.settings.maxTokensPerMember ?? '不变'}）`
+      : ''
+    if (!confirm(`导入将覆盖当前成员配置（导入 ${payload.members.length} 位）${payload.keys ? '并写入文件中的 key' : ''}${settingsNote}，确认？`)) return
+    // 快照回滚写入：成员/设置/key 任一步失败回滚到导入前，
+    // 设置写入失败绝不提示导入完成
+    const result = applyImport(payload, { oldMembers })
     chat = buildChat()
-    selectedNames = []
     refreshSettingsInputs()
     await renderMembers(); refreshUsage(); updateEstimate()
-    alert('导入完成。'
-      + (invalidatedNames.length
-        ? `\n注意：${invalidatedNames.join('、')} 的接口地址已变化，旧 key 已作废，请到成员页重新填写。`
-        : '')
-      + (keyNote ? `\n${keyNote}` : ''))
-  } catch {
-    alert('导入失败：文件不是有效的 AI群聊配置。')
+    if (!result.ok) {
+      alert(result.error)
+      return
+    }
+    selection = allSelection()
+    await renderMembers(); updateEstimate()
+    const lines = ['导入完成。变化摘要：']
+    lines.push(...(result.changes.length ? result.changes.map((c) => `- ${c}`) : ['- 无变化']))
+    if (result.invalidatedNames.length) {
+      lines.push(`注意：${result.invalidatedNames.join('、')} 的接口地址已变化，旧 key 已作废，请到成员页重新填写。`)
+    }
+    if (result.acceptedKeys.length) lines.push(`文件中的 key 已导入：${result.acceptedKeys.join('、')}。`)
+    if (result.rejectedKeys.length) {
+      lines.push(`文件中有 ${result.rejectedKeys.length} 条 key 与成员地址不匹配已拒绝（${result.rejectedKeys.join('、')}），请手动重新填写。`)
+    }
+    alert(lines.join('\n'))
   } finally {
     e.target.value = ''
   }
 }
 
 // ---------- 启动 ----------
+// 离线就绪状态明示：注册成功/失败都写到界面，不静默忽略
+function setSwStatus(text) {
+  const el = $('swStatus')
+  if (el) el.textContent = text
+}
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').catch(() => { /* 离线缓存失败不影响使用 */ })
+  setSwStatus('离线缓存：注册中…')
+  navigator.serviceWorker.register('sw.js')
+    .then(() => navigator.serviceWorker.ready)
+    .then(() => setSwStatus('离线缓存：已就绪（断网可打开界面；讨论仍需联网调用厂商接口）。'))
+    .catch((err) => setSwStatus(
+      `离线缓存：注册失败，离线打开不可用（在线使用不受影响）。原因：${err?.message ?? err}`))
+} else {
+  setSwStatus('离线缓存：当前浏览器不支持 service worker，离线打开不可用（在线使用不受影响）。')
 }
 await seedPresetsIfEmpty()
-keyStore.migrateLegacy(await chat.listMembers()) // 旧版按名存的 key 按当前地址绑定迁移
 await renderMembers()
 await refreshUsage()
+// 旧版按名 key 无授权地址记录，不自动迁移/不按当前地址绑定：
+// 已停用不可用，提示重新填写（重新绑定）；用户确认后才删除旧记录
+const legacyNames = keyStore.legacyKeyNames()
+if (legacyNames.length) {
+  addMessage('系统',
+    `检测到旧版按成员名保存的 key（${legacyNames.join('、')}）：旧记录没有授权地址信息，` +
+    '无法确认当初授权给哪个接口地址，为防发错地址已停用、不会被使用，也不会自动绑定当前地址。' +
+    '请到「成员」页为对应成员重新填写 key（重新绑定）。', '', 'system')
+  if (confirm(`旧版按名 key（${legacyNames.join('、')}）已停用、不可用，需到成员页重新填写。\n是否删除这些旧记录？取消则保留但仍不可用。`)) {
+    alert(keyStore.discardLegacyKeys()
+      ? '旧版 key 记录已删除，请到成员页重新填写 key。'
+      : '删除旧版 key 记录失败：本机存储异常，旧记录仍在但不可用。')
+  }
+}
 addMessage('系统',
   '欢迎使用 AI群聊。先到「成员」页给要用的成员填 key 并启用（默认只启用填了 key 的成员），' +
-  '再回来输入话题。key 保存在本机浏览器存储，不经过任何服务器。', '', 'system')
+  '再回来输入话题。key 保存在本机浏览器存储，不经本项目应用服务器中转；直连时浏览器将 key 发给成员配置的厂商接口。', '', 'system')

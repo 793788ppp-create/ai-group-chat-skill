@@ -212,7 +212,7 @@ test('月度熔断：用量文件正确累计，超限拒绝且零调用', async
   const r2 = await tools.ai_group_chat.execute({ topic: '测试', monthly_budget_tokens: 150 })
   assert.equal(r2.ok, false)
   assert.equal(r2.monthlyBudgetHit, true)
-  assert.match(r2.error, /已用 100/)
+  assert.match(r2.error, /已结算 100/)
   assert.match(r2.error, /上限 150/)
   assert.equal(chatHits().length, 0)
   assert.equal(JSON.parse(readFileSync(usageFile, 'utf8'))[month].total_tokens, 100)
@@ -222,15 +222,18 @@ test('月度熔断：用量文件正确累计，超限拒绝且零调用', async
   assert.equal(JSON.parse(readFileSync(usageFile, 'utf8'))[month].members['甲'], 200)
 })
 
-test('月度用量文件损坏：备份重建并提示，不崩', async () => {
-  const { tools, usageFile, dir } = setup()
+test('月度用量文件损坏：不回退空账重建；无限额带警告继续、用量报未知', async () => {
+  // 语义变化（v0.5.1 复审）：旧版备份重建从 0 记账等于回退空账放行；
+  // 新版保留原文件，ledgerError 透传，monthlyUsedTokens=null 表示未知。
+  const { tools, usageFile } = setup()
   await add(tools, '甲', 'usage-a')
   writeFileSync(usageFile, '这不是 JSON{{{')
   const r = await tools.ai_group_chat.execute({ topic: '测试' })
-  assert.equal(r.ok, true)
+  assert.equal(r.ok, true) // 无限额：可继续
   assert.match(r.usageWarning, /损坏/)
-  assert.ok(readdirSync(dir).some((f) => f.includes('.corrupt-')))
-  assert.equal(JSON.parse(readFileSync(usageFile, 'utf8'))[r.usageMonth].total_tokens, 100)
+  assert.match(r.ledgerError, /损坏/)
+  assert.equal(r.monthlyUsedTokens, null)
+  assert.equal(readFileSync(usageFile, 'utf8'), '这不是 JSON{{{') // 原文件保留未重建
 })
 
 test('independent 互不可见；roundtable 后发言者看得到前面发言', async () => {
@@ -312,4 +315,121 @@ test('v0.5.1 月度上限单次传 0/大数不能绕过插件配置', async () =
     assert.equal(r.monthlyBudgetTokens, 1)
   }
   assert.equal(chatHits().length, 0)
+})
+
+test('复审 plugin only null 拒绝零调用；debate 未确认拦截、确认后放行', async () => {
+  const { tools } = setup()
+  await add(tools, '甲', 'mock-a'); await add(tools, '乙', 'mock-b')
+  const bad = await tools.ai_group_chat.execute({ topic: '测试', only: null })
+  assert.equal(bad.ok, false)
+  assert.match(bad.error, /null/)
+  const badCheck = await tools.ai_group_chat_check.execute({ only: null })
+  assert.equal(badCheck.ok, false)
+  assert.equal(requests.length, 0)
+  const debate = await tools.ai_group_chat.execute({ topic: '测试', mode: 'debate' })
+  assert.equal(debate.needsConfirmation, true)
+  assert.deepEqual(debate.members, ['甲', '乙'])
+  assert.equal(debate.mode, 'debate')
+  assert.equal(debate.estimate.calls, 2)
+  assert.ok(Array.isArray(debate.estimate.tokenRange))
+  assert.equal(chatHits().length, 0)
+  const confirmed = await tools.ai_group_chat.execute({ topic: '测试', mode: 'debate', confirmed: true })
+  assert.equal(confirmed.ok, true)
+  assert.equal(chatHits().length, 2)
+})
+
+test('复审 plugin stop 返回 persisted 真实状态（落盘失败不谎称已写入）', async () => {
+  const { tools } = setup()
+  const okStop = await tools.ai_group_chat_stop.execute({ reason: '测试' })
+  assert.equal(okStop.persisted, true)
+  // stopFile 指向已存在目录：写入必然失败
+  const bad = setup({ stopFile: tmpdir() })
+  const failStop = await bad.tools.ai_group_chat_stop.execute({ reason: '测试' })
+  assert.equal(failStop.persisted, false)
+  assert.match(failStop.note, /落盘失败/)
+  assert.match(failStop.note, /其他进程可能未收到/)
+})
+
+test('复审 plugin 账本损坏 + 有限月限：ledgerError 透传、用量未知、零调用', async () => {
+  const { tools, usageFile } = setup({ monthlyBudgetTokens: 1000 })
+  await add(tools, '甲', 'usage-a')
+  writeFileSync(usageFile, '坏账{{{')
+  const r = await tools.ai_group_chat.execute({ topic: '测试' })
+  assert.equal(r.ok, false)
+  assert.match(r.ledgerError, /损坏/)
+  assert.equal(r.monthlyUsedTokens, null)
+  assert.equal(chatHits().length, 0)
+  assert.equal(readFileSync(usageFile, 'utf8'), '坏账{{{')
+})
+
+test('复审C plugin 确认类型：字符串/数字/对象 confirmed 零调用，仅布尔 true 放行', async () => {
+  const { tools } = setup()
+  await add(tools, '甲', 'mock-a'); await add(tools, '乙', 'mock-b')
+  for (const confirmed of ['false', 'true', 1, {}, []]) {
+    const r = await tools.ai_group_chat.execute(
+      { topic: '测试', mode: 'debate', confirmed })
+    assert.equal(r.needsConfirmation, true, `confirmed=${JSON.stringify(confirmed)}`)
+    assert.equal(chatHits().length, 0, `confirmed=${JSON.stringify(confirmed)} 必须零调用`)
+  }
+  const ok = await tools.ai_group_chat.execute(
+    { topic: '测试', mode: 'debate', confirmed: true })
+  assert.equal(ok.ok, true)
+  assert.equal(chatHits().length, 2)
+})
+
+test('v0.5.4 plugin ai_group_chat_usage：待核对明细/charge 补记/release 释放/重复核销幂等', async () => {
+  const { tools, usageFile } = setup({ monthlyBudgetTokens: 900 })
+  const month = new Date().toISOString().slice(0, 7)
+  // 种子账本：两笔请求状态未确认待核对（812 + 100），已结算 0
+  writeFileSync(usageFile, JSON.stringify({
+    [month]: {
+      total_tokens: 0, calls: 0, members: {}, reservations: {},
+      unknown_tokens: 912, unknown_calls: 2,
+      unknown_records: {
+        'unk-1': { id: 'unk-1', tokens: 812, member: '甲', at: 1, reason: '请求状态未确认' },
+        'unk-2': { id: 'unk-2', tokens: 100, member: '乙', at: 2 },
+      },
+      unknown_resolved: {},
+    },
+  }))
+  const usage = tools.ai_group_chat_usage
+  assert.ok(usage, '第五工具 ai_group_chat_usage 应注册')
+  const monthly = await usage.execute({ action: 'monthly' })
+  assert.equal(monthly.monthlyUsedTokens, 0)
+  assert.equal(monthly.monthlyUnknownTokens, 912)
+  assert.equal(monthly.monthlyUnknownRecords.length, 2)
+  const listed = await usage.execute({ action: 'list_unknown' })
+  assert.equal(listed.ok, true)
+  assert.deepEqual(listed.records.map((r) => r.id), ['unk-1', 'unk-2'])
+  assert.equal(listed.totalUnknownTokens, 912)
+  // charge 按厂商实际 950 入账（可超月限 900，如实记不做假账）
+  const charged = await usage.execute({
+    action: 'reconcile_unknown', id: 'unk-1',
+    reconcile_action: 'charge', actual_tokens: 950,
+  })
+  assert.equal(charged.ok, true)
+  assert.equal(charged.chargedTokens, 950)
+  assert.equal(charged.monthlyUsedTokens, 950)
+  assert.equal(charged.monthlyUnknownTokens, 100)
+  // 重复核销同一 id：提示已核销、不重复计
+  const again = await usage.execute({
+    action: 'reconcile_unknown', id: 'unk-1',
+    reconcile_action: 'charge', actual_tokens: 950,
+  })
+  assert.equal(again.ok, true)
+  assert.equal(again.alreadyResolved, true)
+  assert.equal(again.monthlyUsedTokens, 950)
+  // release 释放第二笔，不入账
+  const released = await usage.execute({
+    action: 'reconcile_unknown', id: 'unk-2', reconcile_action: 'release',
+  })
+  assert.equal(released.ok, true)
+  assert.equal(released.monthlyUsedTokens, 950)
+  assert.equal(released.monthlyUnknownTokens, 0)
+  // 未知 action / 不存在的 id 如实报错不改账
+  assert.equal((await usage.execute({ action: 'nope' })).ok, false)
+  assert.equal((await usage.execute({
+    action: 'reconcile_unknown', id: 'unk-x', reconcile_action: 'release',
+  })).ok, false)
+  assert.equal(chatHits().length, 0) // 核销零厂商调用
 })

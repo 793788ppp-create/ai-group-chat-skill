@@ -36,7 +36,7 @@
   "main": "index.js",
   "name": "dsh-ai-group-chat",
   "type": "module",
-  "version": "0.5.1",
+  "version": "0.5.5",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js"

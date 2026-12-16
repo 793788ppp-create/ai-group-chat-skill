@@ -70,3 +70,5 @@ nav button { flex: 1; border: 0; border-radius: 0; padding: 14px 0; background: 
 nav button.active { color: var(--accent); font-weight: 600; }
 details { margin: 14px 0; }
 summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+.unknown-item .ops { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.unknown-item .ops button { padding: 7px 12px; font-size: 13px; }

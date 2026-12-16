@@ -35,8 +35,10 @@
           <select id="rounds"><option>1</option><option>2</option><option>3</option></select>
         </label>
       </div>
-      <div id="memberChips" class="chips" aria-label="指定成员（不选=全部启用成员）"></div>
-      <p class="hint">点成员名可 @ 指定（顺序即发言顺序）；不选 = 全部启用成员，超过 3 位先弹成本预估确认。</p>
+      <div id="memberChips" class="chips" aria-label="指定成员"></div>
+      <p id="selectionLine" class="hint">出场：全部启用成员（未指定）</p>
+      <div class="row"><button id="selectAllBtn" type="button">全部启用成员（默认）</button></div>
+      <p class="hint">点成员名可 @ 指定（顺序即发言顺序）；未指定 = 全部启用成员。主动指定后把选中者全部取消/停用会变成空选，发送将被拒绝、零调用，不会自动恢复全员。辩论模式任何规模先确认；超过 3 位成员同样先弹成本预估确认。</p>
       <textarea id="topic" rows="3" placeholder="输入话题，话题会分别发给每位出场成员背后的厂商…"></textarea>
       <p id="estimateLine" class="hint"></p>
       <div class="row actions">
@@ -77,18 +79,22 @@
       <input id="maxTokens" type="number" min="50" step="50">
     </label>
     <button id="saveSettingsBtn" class="primary">保存设置</button>
+    <h2>待核对（请求状态未确认）</h2>
+    <p id="unknownLine" class="hint">读取中…</p>
+    <div id="unknownList"></div>
     <h2>key 管理</h2>
     <p class="notice">key 保存在本机浏览器存储。换手机/清缓存前请自行备份；本应用没有云端找回。</p>
     <button id="clearKeysBtn" class="danger">一键清除全部 key</button>
     <h2>配置导出 / 导入</h2>
-    <label class="check"><input type="checkbox" id="exportWithKeys"> 导出时包含 key（危险：文件泄露等于 key 泄露）</label>
+    <label class="check"><input type="checkbox" id="exportWithKeys"> 可选明文备份：导出时包含全部 key 明文（危险：文件泄露等于 key 泄露，须二次确认）</label>
     <div class="row">
       <button id="exportBtn">导出配置</button>
       <label class="fileBtn">导入配置 <input id="importFile" type="file" accept="application/json" hidden></label>
     </div>
-    <p class="hint">默认导出不含 key，只含成员与设置。</p>
+    <p class="hint">默认导出不含 key，只含成员与设置。明文备份是用户显式勾选的风险操作，导出后勾选自动取消。</p>
     <h2>关于</h2>
-    <p class="hint">AI群聊 v0.5.1（未发布）。核心引擎与 DSH 插件共用同一份 core；本页是手机外壳。浏览器直连厂商接口可能被 CORS 拦截，说明见 shells/pwa/README.md。</p>
+    <p id="swStatus" class="hint">离线缓存：注册中…</p>
+    <p class="hint">AI群聊 v0.5.5（免费开源候选版，用户自带 key）。核心引擎与 DSH 插件共用同一份 core；本页是手机外壳。浏览器直连厂商接口可能被 CORS 拦截，说明见 shells/pwa/README.md。</p>
   </section>
 </main>
 <nav>

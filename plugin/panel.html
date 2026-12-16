@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>AI 群聊</title>
+<title>AI 群聊 API 检测（仅检测）</title>
 <style>
 :root{
 --bg:#f7f7f8; --card:#fff; --line:#e8e8e8; --text:#1a1a1a; --muted:#6b7280;
@@ -57,9 +57,9 @@ button.small{min-height:44px;padding:8px var(--sp-3);font-size:var(--fs-sm)}
 label.chk{display:inline-flex;align-items:center;gap:6px;min-height:44px;font-size:var(--fs-sm);margin-right:var(--sp-4)}
 label.chk input{width:20px;height:20px}
 </style></head><body>
-<header><h1>AI 群聊</h1><small>填好 API 就能开始群聊，key 只存在你自己的浏览器里</small></header>
+<header><h1>AI 群聊 API 检测（仅检测）</h1><small>本页只检测 API 连通/模型存在，不提供直连讨论：直连发送没有确认门、预算熔断与名单规则，已移除。正式讨论请用 DSH 插件工具（主对话）或手机 PWA。key 只存在你自己的浏览器里</small></header>
 <main>
-<section class="card"><h3>成员（填 API 就能用）</h3><div id="members"></div>
+<section class="card"><h3>成员（填 API 做检测）</h3><div id="members"></div>
 <div class="chips" id="chips"></div>
 <div class="fields">
 <div class="field"><label for="mName">名字</label><input id="mName" placeholder="如 DeepSeek"></div>
@@ -73,15 +73,7 @@ label.chk input{width:20px;height:20px}
 <div class="row"><button class="ghost" onclick="checkAll()">检测 API</button><button class="ghost" onclick="clearAll()">清理 API</button></div>
 <small id="hint">提示：添加第一位成员后这行提示会消失。key 只存在本机，不上传。</small>
 <div id="checkOut"></div></section>
-<section class="card"><h3>讨论</h3>
-<div class="field"><label for="topic">话题</label>
-<textarea id="topic" rows="3" placeholder="输入话题，或点下面的示例"></textarea></div>
-<div class="chips" id="examples"></div>
-<label class="chk"><input type="checkbox" id="debate"> 辩论模式</label>
-<label class="chk"><input type="checkbox" id="thinking"> 显示思考过程</label>
-<div class="row"><button class="ghost" onclick="voice()">🎤 语音输入</button></div>
-<button class="primary" style="margin-top:12px" onclick="discuss()">开始讨论</button>
-<div id="out"></div></section>
+<section class="card"><h3>讨论入口已移除</h3><p class="empty">本页为检测专用：只查接口连通与模型是否存在，不发送话题、不产生对话费用。正式讨论请用 DSH 插件工具（主对话 <b>ai_group_chat</b>，带确认门/预算/名单规则）或手机 PWA 外壳；不要用本页直连厂商接口聊天。</p></section>
 </main>
 <script>
 const PALETTE=['#4d6bfe','#16a34a','#d97706','#7c3aed','#db2777','#0891b2']
@@ -89,7 +81,6 @@ const colorOf=n=>PALETTE[[...String(n)].reduce((a,c)=>a+c.charCodeAt(0),0)%PALET
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const avatar=n=>`<span class="avatar" style="--mc:${colorOf(n)}">${esc([...String(n)][0]||'?')}</span>`
 const SHORTCUTS=[['DeepSeek','https://api.deepseek.com/v1','deepseek-flash'],['千问','https://dashscope.aliyuncs.com/compatible-mode/v1','qwen-plus'],['Kimi','https://api.moonshot.cn/v1','kimi-k2-turbo-preview']]
-const EXAMPLES=['让它们讨论要不要读研','本地跑模型还是用云端 API，哪个划算','帮我想三个副业点子并互相挑毛病']
 const store={get members(){try{return JSON.parse(localStorage.getItem('ai-group-chat-members')||'[]')}catch{return[]}},
 set members(v){localStorage.setItem('ai-group-chat-members',JSON.stringify(v))}}
 // 自动滚到底：用户手动上滑后停止，滑回底部恢复
@@ -102,9 +93,8 @@ ms.map((m,i)=>`<div class="member"><span class="meta">${avatar(m.name)}<b>${esc(
 :`<div class="empty">还没有成员，先加一个吧。<div class="row"><button class="ghost" onclick="document.getElementById('mName').focus()">添加第一位成员</button></div></div>`}
 function renderChips(){
 document.getElementById('chips').innerHTML=SHORTCUTS.map(([n],i)=>`<button type="button" class="chip" onclick="fillShortcut(${i})">${esc(n)}</button>`).join('')
-document.getElementById('examples').innerHTML=EXAMPLES.map((t,i)=>`<button type="button" class="chip" onclick="fillExample(${i})">${esc(t)}</button>`).join('')}
+}
 function fillShortcut(i){const[n,u,m]=SHORTCUTS[i];mName.value=n;mBase.value=u;mModel.value=m;mKey.focus()}
-function fillExample(i){topic.value=EXAMPLES[i];topic.focus()}
 function toggleKey(){const k=document.getElementById('mKey');const show=k.type==='password';k.type=show?'text':'password';document.getElementById('eyeBtn').textContent=show?'隐藏':'显示'}
 function addMember(){const name=mName.value.trim(),baseUrl=mBase.value.trim().replace(/\/$/,''),model=mModel.value.trim(),key=mKey.value.trim()
 if(!name||!baseUrl||!model||!key)return alert('四项都要填')
@@ -124,57 +114,5 @@ slot.querySelector('[data-retry]').onclick=()=>checkOne(m,slot)}}
 async function checkAll(){const out=document.getElementById('checkOut');out.innerHTML=''
 if(!store.members.length){out.innerHTML='<div class="empty">还没有成员，先添加。</div>';return}
 await Promise.all(store.members.map(m=>{const slot=document.createElement('div');slot.className='checkline';slot.style.setProperty('--mc',colorOf(m.name));out.appendChild(slot);return checkOne(m,slot)}))}
-async function speak(m,userText,div){
-div.style.setProperty('--mc',colorOf(m.name))
-div.innerHTML=`${avatar(m.name)}<span class="who">${esc(m.name)}</span>\n`
-const body=document.createElement('span');body.innerHTML='<span class="dots">思考中</span>';div.appendChild(body)
-const usage=document.createElement('div');usage.className='usage';div.appendChild(usage)
-const payload=withUsage=>JSON.stringify({model:m.model,stream:true,...(withUsage?{stream_options:{include_usage:true}}:{}),
-messages:[{role:'system',content:'直接回答，不要寒暄，不要复述问题，保持简洁。'},{role:'user',content:userText}],max_tokens:800})
-let r=await fetch(m.baseUrl+'/chat/completions',{method:'POST',
-headers:{'Content-Type':'application/json',Authorization:'Bearer '+m.key},body:payload(true)})
-if(r.status===400)r=await fetch(m.baseUrl+'/chat/completions',{method:'POST',
-headers:{'Content-Type':'application/json',Authorization:'Bearer '+m.key},body:payload(false)})
-if(!r.ok)throw new Error('HTTP '+r.status+(r.status===401||r.status===403?'，key 无效（去控制台核对）':''))
-let reply='',think='',tokens=null
-const reader=r.body.getReader();const dec=new TextDecoder();let buf=''
-while(true){const{done,value}=await reader.read();if(done)break
-buf+=dec.decode(value,{stream:true})
-const lines=buf.split('\n');buf=lines.pop()
-for(const line of lines){if(!line.startsWith('data:'))continue
-const data=line.slice(5).trim();if(data==='[DONE]')continue
-try{const j=JSON.parse(data);const d=j.choices?.[0]?.delta||{}
-if(j.usage?.total_tokens!=null)tokens=j.usage.total_tokens
-if(d.reasoning_content)think+=d.reasoning_content
-if(d.content){reply+=d.content;body.textContent=reply;maybeScroll()}}catch{}}}
-if(!reply)body.textContent='（没有返回内容）'
-usage.textContent=tokens!=null?`${tokens.toLocaleString()} tokens`:''
-if(document.getElementById('thinking').checked){
-const det=document.createElement('details');det.innerHTML=`<summary>思考过程</summary><div class="think">${esc(think||'这条没有思考过程（接口未返回）')}</div>`
-div.insertBefore(det,body)}
-maybeScroll()
-return reply}
-async function discuss(){const out=document.getElementById('out');out.innerHTML=''
-const ms=store.members
-if(!ms.length){out.innerHTML='<div class="empty">还没有成员，先在上面添加一位再讨论。</div>';return}
-if(!topic.value.trim()){out.innerHTML='<div class="empty">先输入话题，或点一个示例话题。</div>';return}
-// 先把所有成员气泡挂出来（思考中），谁先回来谁先替换
-const divs=ms.map(m=>{const div=document.createElement('div');div.className='msg';div.style.setProperty('--mc',colorOf(m.name))
-div.innerHTML=`${avatar(m.name)}<span class="who">${esc(m.name)}</span>\n<span class="dots">思考中</span>`;out.appendChild(div);return div})
-autoScroll=true;maybeScroll()
-const prior=[]
-for(let i=0;i<ms.length;i++){const m=ms[i]
-const user=document.getElementById('debate').checked&&prior.length?
-`话题：${topic.value}\n\n前面成员的发言：\n${prior.map(p=>`${p.reply}`).join('\n\n')}\n\n请表态：同意哪点、反驳哪点，给出论据。`:topic.value
-try{const reply=await speak(m,user,divs[i]);prior.push({name:m.name,reply})}
-catch(e){const div=divs[i];div.innerHTML=`${avatar(m.name)}<span class="who">${esc(m.name)}</span>
-<div class="errline" style="--mc:${colorOf(m.name)}"><span class="bad">${esc(m.name)} · ${esc(e.message)}</span><button class="ghost small" data-retry>重试</button></div>`
-div.querySelector('[data-retry]').onclick=async()=>{try{await speak(m,user,div)}catch(e2){div.querySelector('.bad').textContent=`${m.name} · ${e2.message}`}}}}}
-function voice(){const SR=window.SpeechRecognition||window.webkitSpeechRecognition
-if(!SR)return alert('当前浏览器不支持语音输入，换 Chrome/Edge 试试')
-const r=new SR();r.lang='zh-CN';r.interimResults=true
-r.onresult=e=>{let s='';for(const res of e.results)s+=res[0].transcript;topic.value=s}
-r.onerror=e=>alert('语音识别失败：'+e.error)
-r.start()}
 renderChips();render()
 </script></body></html>

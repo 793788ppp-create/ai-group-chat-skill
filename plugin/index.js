@@ -67,7 +67,7 @@ export function apply(ctx, config = {}) {
     defineTool({
       name: 'ai_group_chat',
       description:
-        '让配置中的多位 AI 成员就同一话题依次发言，返回各自回复与 token 用量。only 不传=全部启用成员，传空数组会报错零调用，传不存在/已停用成员会报错列名；only 顺序即发言顺序。mode：roundtable 圆桌（看前面发言接着聊，默认）/ debate 辩论（表态反驳）/ independent 独立回答（互不可见）/ review 交叉审查（第一轮独立、第二轮看他人回答挑错补充）。注意：话题内容会分别发给每位成员背后的厂商，敏感内容先提醒用户。',
+        '让配置中的多位 AI 成员就同一话题依次发言，返回各自回复与 token 用量。only 不传（undefined）=全部启用成员，显式传 null/空数组会报错零调用，传不存在/已停用成员会报错列名；only 顺序即发言顺序。mode：roundtable 圆桌（看前面发言接着聊，默认）/ debate 辩论（表态反驳，任何规模都须先确认名单与预估、带 confirmed=true 才调用）/ independent 独立回答（互不可见）/ review 交叉审查（第一轮独立、第二轮看他人回答挑错补充）。结果透传核心字段：needsConfirmation/monthlyBudgetHit/budgetHit/ledgerError/monthlyUsedTokens（账本异常时为 null 表示未知）/monthlyUnknownTokens+monthlyUnknownRecords（请求状态未确认的待核对占用与明细，有限月限时跨场次占额度）/stopped/skippedCount 等，不吞错。注意：话题内容会分别发给每位成员背后的厂商，敏感内容先提醒用户。',
       parameters: {
         topic: { type: 'string', required: true, description: '讨论话题' },
         only: {
@@ -107,13 +107,17 @@ export function apply(ctx, config = {}) {
           type: 'number',
           description: '单条历史发言最多喂多少字（默认按配置，2000），过长截断并标注',
         },
+        discussion_id: {
+          type: 'string',
+          description: '可选：调用方指定本场讨论 id（结果 discussionId 回显），便于用 ai_group_chat_stop 的 discussion_id 只停这一场；不填核心自动生成',
+        },
         stances: {
           type: 'object',
           description: 'debate 模式可选：成员名 -> 立场（如 {"甲":"正方：支持上线","乙":"反方：反对上线"}）；不传则核心按出场顺序自动正反交替分配并写进 prompt',
         },
         confirmed: {
           type: 'boolean',
-          description: '触发确认门（出场 >3 位成员 / 预估 >9 次调用 / >20000 token）时，用户已确认出场名单与预估才填 true；未确认核心会零调用拒绝并返回预估',
+          description: '付费确认：debate 模式任何规模都必须先确认；其他模式出场 >3 位成员 / 预估 >9 次调用 / >20000 token 时触发确认门。用户已确认出场名单、模式与预估（calls 与 token 范围）才填布尔 true；字符串/数字/对象不算确认，核心会零调用返回 needsConfirmation 与预估',
         },
       },
       output: toolOutput,
@@ -129,8 +133,12 @@ export function apply(ctx, config = {}) {
           monthlyBudgetTokens: args.monthly_budget_tokens,
           contextMaxPrior: args.context_max_prior,
           contextMaxCharsPerReply: args.context_max_chars_per_reply,
-          confirmed: args.confirmed,
+          // 确认类型同步校验、透传不放宽：仅布尔 true 是已确认，
+          // 字符串 "false"/"true"、数字、对象一律按未确认传核心
+          // （核心再独立检查一遍，不依赖宿主参数类型校验）
+          confirmed: args.confirmed === true,
           stances: args.stances,
+          discussionId: args.discussion_id,
         })
       },
     }),
@@ -140,13 +148,14 @@ export function apply(ctx, config = {}) {
     defineTool({
       name: 'ai_group_chat_stop',
       description:
-        '停止正在进行的群聊讨论：写入停止标记，讨论在下一位成员发言前命中后不再发起新调用，已发言内容正常返回并标注 stopped=true。当前没有进行中的讨论时标记会在下次讨论开始时自动清除，不会误停下一次。',
+        '停止正在进行的群聊讨论：先置位本机取消状态立即生效（后续发送含重试不再发起），再落盘停止标记通知其他进程；返回 persisted 为落盘真实状态，落盘失败时 note 会说明本机已生效、其他进程可能未收到。传 discussion_id 只停该场，不传停全部活动场。已发言内容正常返回并标注 stopped=true。',
       parameters: {
         reason: { type: 'string', description: '停止原因（可选，记入标记）' },
+        discussion_id: { type: 'string', description: '只停这一场讨论（discuss 时指定或结果回显的 discussionId）；不传停全部活动场' },
       },
       output: toolOutput,
       async execute(args) {
-        return chat.stop({ reason: args.reason })
+        return chat.stop({ reason: args.reason, discussionId: args.discussion_id })
       },
     }),
   )
@@ -155,12 +164,12 @@ export function apply(ctx, config = {}) {
     defineTool({
       name: 'ai_group_chat_check',
       description:
-        '检测每位成员的 API：key 是否已设置、接口是否连通、配置的模型名是否真实存在、延迟多少；DeepSeek/Kimi 额外查余额。只检测不发言，不产生对话费用。only 不传=全部启用成员（停用成员跳过），传空数组/不存在/已停用成员会报错列名。',
+        '检测每位成员的 API：key 是否已设置、接口是否连通、配置的模型名是否真实存在、延迟多少；DeepSeek/Kimi 额外查余额。只检测不发言，不产生对话费用。only 不传=全部启用成员（停用成员跳过），显式传 null/空数组/不存在/已停用成员会报错列名、零检测。',
       parameters: {
         only: {
           type: 'array',
           items: { type: 'string' },
-          description: '只检测这些成员（按成员名，数组顺序即检测顺序）；不传则检测全部启用成员。传空数组会报错（零检测），名字写错或指定已停用成员会报错列名',
+          description: '只检测这些成员（按成员名，数组顺序即检测顺序）；不传则检测全部启用成员。显式传 null/空数组会报错（零检测），名字写错或指定已停用成员会报错列名',
         },
       },
       output: toolOutput,
@@ -203,6 +212,44 @@ export function apply(ctx, config = {}) {
           result.hint = '建议用 ai_group_chat_check 检测该成员是否连通'
         }
         return result
+      },
+    }),
+  )
+
+  ctx.tools.register(
+    defineTool({
+      name: 'ai_group_chat_usage',
+      description:
+        '查月度用量与待核对（请求状态未确认：已发出但未收到响应、费用未知，按预留估值占用额度，有限月限时跨场次一直占用、核销/释放前不放行）。action：monthly=本月已结算/上限/待核对额与明细；list_unknown=列全部月份待核对明细（每笔含唯一 id）；reconcile_unknown=按 id 核销一笔（reconcile_action=charge 按 actual_tokens 补记入账，缺省用记录已知实际值/预留估值，入账可超月限如实记；release 确认厂商未收费后释放占用）。重复核销同一 id 返回 alreadyResolved、不重复计。核销前须先让用户到厂商控制台核对实际账单，不要替用户猜 charge/release。',
+      parameters: {
+        action: { type: 'string', required: true, description: 'monthly=查本月用量；list_unknown=列待核对明细；reconcile_unknown=核销一笔待核对' },
+        id: { type: 'string', description: 'reconcile_unknown 时必填：待核对记录 id（list_unknown 明细里的 id）' },
+        reconcile_action: { type: 'string', description: 'reconcile_unknown 时必填：charge=按实际用量补记入账；release=释放占用不入账' },
+        actual_tokens: { type: 'number', description: 'charge 时可选：厂商账单实际 token（非负数）；不传用记录已知实际值，再缺省用预留估值' },
+        month: { type: 'string', description: '可选 YYYY-MM：list_unknown 只列该月（不传列全部月份）；reconcile_unknown 限定在该月查找' },
+      },
+      output: toolOutput,
+      async execute(args) {
+        if (args.action === 'monthly') return chat.monthlyUsage()
+        if (args.action === 'list_unknown') {
+          return chat.listUnknown(
+            typeof args.month === 'string' && args.month ? { month: args.month } : {})
+        }
+        if (args.action === 'reconcile_unknown') {
+          return chat.reconcileUnknown({
+            id: args.id,
+            action: args.reconcile_action,
+            ...(args.actual_tokens !== undefined
+              ? { actualTokens: args.actual_tokens } : {}),
+            ...(typeof args.month === 'string' && args.month
+              ? { month: args.month } : {}),
+          })
+        }
+        return {
+          ok: false,
+          error: `未知 action ${JSON.stringify(args.action) ?? String(args.action)}：` +
+            '可用 monthly / list_unknown / reconcile_unknown，未做任何改动。',
+        }
       },
     }),
   )
