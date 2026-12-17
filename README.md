@@ -1,119 +1,126 @@
-# AI 群聊 Skill
+# AI 群聊（AI Group Chat）
 
-> 由 Happy 与他的 AI 助手奶蛙共同整理——经验来自两人真实搭建、运营一个八成员 AI 群聊空间的全过程。
+**多模型群聊工具：让 DeepSeek、千问、Kimi、GPT、Gemini、Claude 等多个大语言模型在同一话题下轮流发言、交叉审查与正反辩论，由主持人统一调度并生成结构化总结。**
 
-一个让 AI 助手搭建并主持「真实 API 接入的多模型群聊空间」的 skill：GPT、Gemini、DeepSeek、Grok、千问、Kimi、豆包、Claude 等模型在同一话题里轮流发言、互相反驳，主持人调度顺序、总结分歧、统计 token 与费用。也可以添加任意 OpenAI 兼容接口的模型。
+免费开源（MIT），用户自带 API key，内置预算熔断保护。由 Happy 与 AI 助手「奶蛙」共同开发，源于两人真实搭建、运营一个八成员 AI 群聊空间的实践经验。
 
-## 架构：独立核心 + 外壳（v0.5.5，免费开源候选版，用户自带 key）
+[中文](#中文说明) · [English](#english-introduction) · [English full document](README.en.md)
 
-**不依赖 DSH。** 业务逻辑全部在独立核心 `core/`（平台无关，存储/fetch/key 由外壳注入）；DSH 插件、手机 PWA、独立 CLI 都是套在核心上的外壳，换宿主不重写。手机路线：先 PWA 装到桌面，稳定后再打包安卓 APK。
+---
 
-本仓库包含：
+## English Introduction
 
-- **SKILL.md**：给 AI 助手看的核心手册（核心规则、意图触发表、主持人规范、模式与成本要点），细节拆到 `references/` 分册，SKILL.md 里写清何时读哪份。
-- **references/**：主持规范、讨论模式、调度、成本与预算、上下文与记忆、隐私与密钥、异常处理、自建部署、厂商适配九份分册。
-- **evals/**：行为评测集（场景清单 + 预期行为 + 人工评测步骤；插件行为走 mock 测试，零真实请求），附离线文档自查脚本 `evals/check-docs.mjs`。
-- **core/**：独立核心引擎（调度/成本与预算/上下文/停止/成员管理），见 `core/README.md`。
-- **shells/pwa/**：手机 PWA 外壳，设计为可装到手机桌面全屏运行（真机安装/离线冷启动/版本升级/真实 CORS 待实测，不宣称通过），key 只存本机；部署与 CORS 说明见 `shells/pwa/README.md`。
-- **shells/standalone/**：独立 CLI 验证外壳，无 DSH 直接跑讨论。
-- **plugin/**：DeepSeek Harness（DSH）插件外壳（薄适配层，逻辑在 core） `dsh-ai-group-chat`。装好后 DSH 侧边栏有「AI 群聊设置」入口，点开页面可填成员做浏览器直连测试；正式群聊在主对话用服务端工具（key 走环境变量）。设置页是**本地草稿与标记**：成员名单/启停开关/预算只存浏览器 localStorage，与服务端成员名单无同步、不影响服务端工具（DSH client 侧无调用服务端工具的通道，页面顶部有显著标注）；服务端启停请在主对话里说。页面填的 key 只存浏览器 localStorage 供直连测试，不参与服务端调用。仓库另有独立静态页 `plugin/panel.html`（不随插件包发布、DSH 内打不开，从仓库下载双击打开；**仅供 API 检测，直连讨论入口已移除**，正式讨论走插件工具或 PWA）。
+**AI Group Chat** is an open-source multi-model discussion tool. It brings several large language models — DeepSeek, Qwen, Kimi, GPT, Gemini, Claude, and any OpenAI-compatible endpoint — into a single moderated conversation where they take turns speaking, review each other's answers, or debate opposing positions. A moderator coordinates turn order, tracks token usage and cost, and produces a structured summary of conclusions, consensus, and disagreements.
 
-## 插件工具（v0.5.5，共五个）
+Key properties:
 
-| 工具 | 作用 |
-|---|---|
-| `ai_group_chat` | 发起讨论：四种原生模式（independent 独立回答 / roundtable 圆桌 / debate 辩论 / review 交叉审查）、思考过程开关、指定出场成员（`only` 顺序即发言顺序；空数组报错零调用；含不存在/已停用成员报错列名；不指定 = 全部启用中成员，返回实际名单与成本预估）、Markdown 纪要（可开关） |
-| `ai_group_chat_check` | API 并行检测：同时查所有启用中成员的 key、连通延迟、模型名是否真实存在、DeepSeek/Kimi 余额（检测通过只代表接口连通/模型存在，真实回复才算接通） |
-| `ai_group_chat_members` | 成员管理：添加任意模型、删除成员、列出成员、**启用/停用成员（enable/disable，停用后发言与检测都跳过）**；key 只填环境变量名，人设用户自己写、不预设 |
-| `ai_group_chat_stop` | 喊停：调用后不再发起新调用，已发言内容正常返回并标注已停止 |
-| `ai_group_chat_usage` | 月度用量与待核对（请求状态未确认）：查本月用量/待核对明细、按 id 逐笔核销（`charge` 按实际 token 补记入账可超月限、`release` 释放占用，重复核销不重复计） |
+- **Free and open source** (MIT). Bring your own API keys; there is no hosted service and no subscription.
+- **Platform-agnostic core**: all scheduling, budgeting, and member-management logic lives in an independent `core/` module. The mobile PWA, Windows/Android builds, CLI, and the DSH (DeepSeek Harness) plugin are thin shells on top of the same core.
+- **Four discussion modes**: roundtable, independent answers, pro/con debate, and cross-review.
+- **Budget protection**: monthly token caps with pre-flight reservation and circuit-breaker behavior, designed to protect the user's own API quota.
+- **Privacy by design**: API keys stay on the user's device or in server environment variables; discussion topics are sent directly to each participating model provider, with no intermediary server operated by this project.
 
-另有三项行为（v0.4.0 引入，v0.5.0 迁入 core 后保持不变）：
+Current release: **v0.5.5**. 117 automated tests pass; an independent review passed 13 of 15 checks with zero reproduced code defects. Real-key tests covering all four modes, budget accounting, stop/disable behavior, and error handling have been completed at small scale, and the Windows portable build has been verified on a real machine with a live DeepSeek reply. Mobile PWA installation/offline behavior, Qwen/Kimi direct connection from phones, and in-host DSH invocation are still pending real-device verification and are not claimed as passed.
 
-- **月度预算熔断（预留制）**：用量存 `~/.dsh/ai-group-chat-usage.json` 按月分桶，发送前按已结算+预留+待核对占用+预估拦截新调用（配置上限 0 = 不限、熔断不触发；单次传参只能收紧不能放宽）。字符估算预留无法保证厂商实际不超月限（例：预留 812、厂商回报 950、月限 900，最终按 950 结算），不宣称绝对硬上限；请求状态未确认的待核对额有限额时跨场次占用，PWA/插件/CLI 均可逐笔核销。
-- **上下文上限**：辩论/圆桌喂给成员的是话题 + 最近若干条完整发言 + 更早截断提示，原始记录保留可查。
-- **成本预估公式**：辩论成本超线性，插件预估与文档同一公式；例：8 成员 × 3 轮、单回复上限 800 token 时，历史回复输入约 22 万、总计约 24 万 token 量级（见 `references/cost-control.md`）。
+---
 
-## 讨论模式（七种）
+## 中文说明
 
-插件原生四种：独立回答 independent、圆桌讨论 roundtable、正反辩论 debate、交叉审查 review。专家会诊、匿名评审、共识决策插件未原生支持，由主持人按 `references/discussion-modes.md` 的流程用 `only` 定向调用拼出来。推荐的高质量默认组合是「独立回答 + 交叉审查 + 主持人总结」。
+### 功能特性
 
-## 默认出场与确认（说清口径）
+- **多模型同场讨论**：同一话题下多个模型依次发言，便于横向比较观点与可信度，减少单一模型的事实错误与逻辑盲区。
+- **四种讨论模式**：圆桌（roundtable）、独立回答（independent）、正反辩论（debate）、交叉审查（review），见下表。
+- **主持人调度与总结**：主持人负责出场名单、发言顺序、成本预估确认与讨论纪要；总结采用固定结构（核心结论 / 各成员观点 / 共识 / 分歧 / 证据与可信度 / 建议行动 / 实际用量），不虚构成员发言，不以多数赞同判定真伪。
+- **成员管理**：预置 DeepSeek、千问、Kimi、豆包、GPT、Gemini、Grok、Claude 八个成员位，支持添加任意 OpenAI 兼容接口的模型；成员可启用/停用，人设由用户自定义，项目不预设人设与话题模板。
+- **成本可见**：每场讨论显示 token 用量与费用估算（注明价目来源与日期）；辩论、超过 3 位成员、调用次数或预估用量超阈值时，先报名单与预估、经用户确认后才发起调用。
+- **预算熔断**：可设置月度 token 上限，发送前按「已结算 + 预留 + 待核对占用 + 本次预估」拦截超限调用，保护用户自己的 API 额度。
 
-- 日常讨论不指定成员时，插件默认**全部启用中成员**发言（没有「默认 2–3 个」）。
-- debate 模式任何规模（两人小规模也一样）、超过 3 位成员出场、调用 >9 次或预估 >20000 token 时，主持人先报出场名单与成本预估、经用户确认才开聊（确认门在核心层强制）。
-- 「先跑通 2–3 个成员再扩容」是新建空间/新接成员时的搭建验证节奏，不是日常讨论的默认出场数。
+### 讨论模式
 
-## 意图触发（对助手这样说即可）
+| 模式 | 机制 | 适用场景 |
+|---|---|---|
+| 圆桌 roundtable | 成员参考前文依次发言 | 方案讨论、头脑风暴 |
+| 独立回答 independent | 各成员互不干扰地独立作答 | 答案质量横向对比 |
+| 正反辩论 debate | 分配正反立场多轮交锋（上限 3 轮） | 决策利弊分析 |
+| 交叉审查 review | 首轮作答后互相审查挑错 | 逻辑漏洞检查、审稿 |
 
-| 你说 | 助手做 |
-|---|---|
-| 「帮我建一个 AI 群聊空间」 | 先查已有插件，没有才自建；开工前说清隐私/费用/key |
-| 「让几个模型讨论一下这个方案」 | 先确认真实还是模拟；真实讨论先体检、报名单与预估，超阈值确认后开聊 |
-| 「只让 A 和 B 说」 | `only` 精确指定，其他人不参与；指定不存在成员会报错列名、不擅自替换 |
-| 「让他们辩论一下」 | debate 模式，先报调用次数与 token 预估并确认 |
-| 「停，别聊了」 | 调用 stop 工具，不再发起新调用，已发言保留 |
-| 「检测一下各成员的 API 通不通」 | 并行检测，汇报接口连通/模型存在与余额 |
-| 「停用 A / 启用 B / 把这个模型加进群聊」 | 成员管理（启停与模型选择归用户） |
-| 「这个月用了多少」 | 查月度用量，报 token 与估算费用（注明价目来源/日期） |
-| 「模拟一下他们会怎么说」 | 零真实调用，主持人演示并标注模拟、未产生费用 |
+推荐的高质量默认组合为「独立回答 + 交叉审查 + 主持人总结」。专家会诊、匿名评审、共识决策等流程可由主持人按 `references/discussion-modes.md` 用定向调用组合实现。
 
-## 安装
+日常讨论未指定成员时，默认全部「已启用且已配置 key」的成员出场；点名指定时按指定顺序发言，指定不存在或已停用的成员会报错并列名，不擅自替换。
 
-### 作为 skill
+### 架构：独立核心 + 多外壳
 
-把 `SKILL.md` 连同 `references/`、`evals/` 放进你的 skills 目录即可（纯文本，无依赖），然后对你的 AI 助手说「帮我建一个 AI 群聊空间」。
+业务逻辑全部位于平台无关的独立核心 `core/`（调度、讨论模式、成本与预算、上下文管理、停止、成员管理），存储、网络请求与 key 读取由外壳注入。各外壳共享同一核心，迁移宿主平台无需重写逻辑：
 
-### 作为 DSH 插件
-
-v0.5.0 起插件是薄适配层、依赖仓库根目录的 `core/`，单独装 `plugin/` 子目录会缺核心。先打包再装打包产物：
-
-```bash
-npm run bundle   # 生成 dist/dsh-ai-group-chat/（含 core 副本）与 dist/pwa/
-# 然后把 dist/dsh-ai-group-chat/ 作为插件目录安装；旧版（v0.4.0 及以前）可用：
-dsh plugin --profile web add "github:793788ppp-create/ai-group-chat-skill#path:/plugin"
-# 桌面端把 web 换成 desktop；生产使用锁定具体 commit，不要跟 main 漂移：
-# dsh plugin --profile desktop add "github:793788ppp-create/ai-group-chat-skill@<commit>#path:/plugin"
+```
+core/                 独立核心引擎（平台无关，零第三方依赖）
+shells/pwa/           手机 PWA 外壳（可添加到主屏幕全屏运行）
+shells/standalone/    独立 CLI 外壳（无宿主软件直接运行讨论）
+plugin/               DSH（DeepSeek Harness）插件外壳（薄适配层）
+SKILL.md              给 AI 助手的操作手册（核心规则与意图触发表）
+references/           分册文档：主持规范、讨论模式、调度、成本与预算、
+                      上下文与记忆、隐私与密钥、异常处理、自建部署、厂商适配
+evals/                行为评测集（场景清单与预期行为）
 ```
 
-需要 Node.js 24.9+。成员与 API key 由使用者自己配置（见 `plugin/README.md`），本仓库不含任何 key。
+术语说明：PWA（Progressive Web App）指可安装到手机桌面、近似原生 App 体验的网页应用；CLI 为命令行界面；DSH 为 DeepSeek Harness 宿主环境。
 
-DSH 仍在快速迭代；已有第三方插件商店（如 dshmarket / DSH 插件商店）可发现插件，分发渠道还有 npm / git / tarball 与 GitHub `dsh-plugin` topic。本插件尚未上架商店。
+### 快速开始
 
-## 说明
+四种使用方式任选其一：
 
-- 成员的 API key 由使用者自己提供，服务端只从环境变量读取，绝不写进仓库或日志；导出默认不含 key，唯一例外是用户在 PWA 显式勾选并二次确认的明文备份（自担风险）。
-- 先建空间、后填 key；搭建期先跑通 2–3 个成员验证，再逐步扩容；日常讨论默认全员、超 3 位先确认成本。
-- 话题内容会分别发给每位出场成员背后的厂商，未公开论文等敏感内容发送前先经用户确认。
-- 成本控制：用量以厂商返回为准，费用估算必须带价目来源与日期，不做假保险；月度上限是发送前预留拦截 + 事后如实结算，字符估算误差下实际可超估算（见 `references/cost-control.md` 软硬边界）。
-- 主持人总结有固定结构（核心结论/各成员观点/共识/分歧/证据与可信度/建议行动/实际用量与费用估算），与原始纪要分开，不虚构成员发言、不以多数赞同定真伪。
+**1. 手机 / 电脑 PWA（推荐普通用户）**
 
-## 状态
+`dist/pwa/` 为打包后的网页版，部署到任意静态托管或本地服务器后，用浏览器打开、填入 API key 即可使用；支持「添加到主屏幕」全屏运行。key 仅保存在本机浏览器存储中，调用时由浏览器直连厂商接口。
 
-v0.5.5：GPT v0.5.4 独立复审修复版（已发布，免费开源候选版、用户自带 key；0.5.2–0.5.5 小版本攒到本版一次性发布；117/117 mock/静态测试，GPT 独立复审 13/15 通过、已复现代码缺陷 0）。PWA 每次预留锁内读最新保存月限并合并更严格限额，旧标签页/讨论中途调低/导入设置均对下一笔生效，设置失效或读不到暂停提示不静默当不限，页面订阅 storage 事件同步显示与预览；设置保存校验空值/负数/非数字保留原月限并报错，只允许明确填 0 解除限制；key 存储口径统一（DSH 服务端密钥存储/环境变量，PWA 与检测页本机浏览器存储，直连发给厂商接口、不经本项目应用服务器中转）。免费开源、用户自带 key，费用保护是保护用户自己的 key 额度。PWA 真机安装/离线/CORS 与多平台仍待实测（证据不足），不宣称通过。
+**2. Windows 便携版 / Android 测试包**
 
-v0.5.4：GPT v0.5.3 独立复审修复版（随 v0.5.5 一并发布，全部 mock/静态测试，112/112）。未知费用待核对跨场次占用额度（每笔唯一 id、逐笔 charge/release 核销幂等，PWA 设置页持续展示+核销入口、插件新增第五工具 `ai_group_chat_usage`、CLI 核销子命令）；成员版本+发送同步步复查（stop/disable/删除/换模型/换址在最后一步仍生效）；确认仅认布尔 true；预览与执行共用同一计划；地址校验只认真实私网 IP/localhost（伪私网域名拒绝明文 HTTP）；成本文档改实话（字符估算预留无法保证厂商实际不超月限）。PWA 真机安装/离线/CORS 与多平台仍待实测（证据不足），不宣称通过。
+见仓库 Releases：Windows 版解压后运行 exe（未做数字签名，SmartScreen 可能拦截，选择「更多信息 → 仍要运行」）；Android 包为测试签名，安装需允许未知来源。1.0 正式版之前均属测试构建。
 
-v0.5.3：GPT v0.5.2 独立复审修复版（随 v0.5.5 一并发布，全部 mock 测试）。输入估算统一按实际发送 messages（system 人设+固定提示+user 上下文，预览/确认/预留/usage 兜底同一份）；月限配置数字字符串规范化、无法解析明确拒绝；异步预留期间 stop/disable 在发送前复查生效并释放预留；PWA 多标签页 Web Locks 互斥（不支持的浏览器如实降级提示）；适配器返回契约统一（insufficient/ledger_error、结算 reserved 归零）；网络异常费用未知记待核对、有限额暂停后续；单次预算明确软上限；导入与手动添加共用地址校验（公网明文 HTTP 拒绝）；旧同步适配器兼容。PWA 真机安装/离线/CORS 与多平台仍待实测，不宣称通过。
+**3. 作为 AI 助手技能（Skill）**
 
-v0.5.2：GPT v0.5.1 独立复审修复版（随 v0.5.5 一并发布，全部 mock 测试）。共享账本原子预留/结算与账本损坏暂停、only null/CLI 缺值拒绝、PWA 空选不恢复全员、debate 任何规模确认、panel.html 仅检测、停止/授权延伸到每次重试、导入校验回滚与旧 key 不自动迁移、SW 作用域隔离与离线状态提示。PWA 真机安装/离线/CORS 仍待实测。
+将 `SKILL.md` 与 `references/`、`evals/` 放入助手的技能目录（纯文本，无依赖），对助手说「帮我建一个 AI 群聊空间」，助手将按手册完成搭建与主持。
 
-v0.5.1：GPT 审查修复版（已发布，全部 mock 测试）。PWA key 与成员唯一 ID+授权 baseUrl 绑定（导入换地址旧 key 作废）；确认门下沉核心（>3 位成员/>9 次/>20000 token 未确认零调用）；月度预算单次传参只能收紧不能放宽；usage 归一化记账（prompt+completion 兜底）+并发串行队列；429 退避中喊停生效、讨论中途停用/删除跳过；空正文重试一次仍空判失败；review 最少 2 人、第一轮全失败不进第二轮；前文带署名、辩论立场分配原生实现；PWA 导入后刷新设置、SW 只清自有缓存/动态不缓存、清 key 失败如实提示；文档修正设置页本地草稿口径。
+**4. 作为 DSH 插件**
 
-v0.5.0：抽独立核心 core/（平台无关，存储/fetch/key 注入），DSH 插件改薄适配层，新增手机 PWA 外壳（shells/pwa/，可装到桌面）与独立 CLI 验证外壳，npm run bundle 打包分发。插件行为与 v0.4.0 一致（16 个 mock 测试全过，另加 core 10 个 + PWA 静态自查 6 个）。已发布；PWA 真机安装/离线/CORS 直连未真机验证。
+在仓库根目录执行 `npm run bundle` 生成 `dist/dsh-ai-group-chat/`（含 core 副本）后作为插件目录安装；需要 Node.js 24.9+。安装后 DSH 侧边栏提供「AI 群聊设置」入口，正式讨论在主对话中通过服务端工具发起，key 从环境变量读取。插件提供五个工具：发起讨论（`ai_group_chat`）、API 并行检测（`ai_group_chat_check`）、成员管理（`ai_group_chat_members`）、喊停（`ai_group_chat_stop`）、月度用量与待核对核销（`ai_group_chat_usage`）。
 
-v0.4.0：文档重构为 SKILL.md 核心入口 + references/ 九分册 + evals/ 行为评测集；插件新增 independent/review 模式、stop 喊停工具、成员 enable/disable 启停、月度预算熔断真实现（用量按月分桶）、上下文上限与截断提示、only 空数组/不存在成员报错语义；成本示例修正为 8 成员×3 轮约 24 万 token 量级；默认成员口径改为实话（默认全员、超 3 位先确认）。插件真机验证进度以 `plugin/README.md` 为准。
+### 安全与费用说明
 
-v0.3.0：适配 DeepSeek V4.1-Flash-1214（deepseek-flash 名不变）、engines.dsh/manifestVersion 声明、成员持久化、429 退避、预算估算兜底、发送前预估确认。已在 DSH 0.2.2-rc.5 真机验证加载；0.3.0 线已声明兼容范围但尚未真机实测。
+- **key 归用户所有**：本项目不提供、不托管任何 API key。PWA 与检测页中 key 明文保存在浏览器 localStorage，建议使用额度受限的 key；服务端工具仅从环境变量读取 key，绝不写入仓库或日志。
+- **数据流向**：讨论话题会分别发送至每位出场成员对应的模型厂商。本项目不运营中转服务器；未公开论文、商业机密等敏感内容发送前请自行评估。
+- **预算边界**：月度上限采用发送前预留拦截 + 事后按厂商回报用量结算。预估基于字符数估算，厂商实际用量可能高于预估（例如预留 812、厂商回报 950、月限 900 时按 950 结算），因此预算熔断是防失控机制，不承诺绝对硬上限。月限设为 0 表示不限制。
+- **导出安全**：配置导出默认不含 key；唯一例外是 PWA 中用户显式勾选并二次确认的明文备份，风险自担。
+- **辩论成本**：调用次数 = 成员数 × 轮数，且每轮需重发历史上下文，输入量超线性增长（8 成员 × 3 轮约 24 万 token 量级）。开聊前请确认成本预估。
 
-v0.2.0：skill 手册 v2 + 插件三工具 + 侧边栏「AI 群聊设置」页面填 API（讨论在主对话），快捷填入国内三家、同步到对话、余额显示、预算熔断设置，已真机验证加载。差异化：工作手册、API 检测与余额、思考过程、流式发言、语音输入、群聊开关、预算熔断、纪要导出，轻量无依赖。人设与话题模板不预设，用户自己定。
+### 截图
 
-## 风险说明（装前必读）
+截图待补充，计划包含三张：群聊主界面、成员设置页、讨论纪要页。补充后将存放于 `docs/screenshots/` 并在此处展示。在此之前可下载 Releases 中的 Windows / Android 测试包查看实际界面。
 
-- **版本**：在 DSH 0.2.2-rc.5 验证过加载；旧版本工具格式可能不同，装前先升级 DSH。v0.4.0/v0.5.1 新行为的真机验证进度见 `plugin/README.md`，未验证前不要当作已实测。
-- **key 存储**：页面 key 明文存浏览器 localStorage，只填额度受限的 key，别用主账号 key。服务端工具只读环境变量。
-- **数据外发**：话题会分别发给每个出场成员背后的厂商，敏感内容慎入群聊，发送前先确认。
-- **费用**：辩论模式调用次数 = 成员数 × 轮数、输入超线性增长（8×3 轮约 24 万 token 量级）；月度熔断按 token 上限拦截，但上限设 0 等于不限，请设上限。
-- **版本锁定**：生产使用请锁定具体 commit，不要跟 main 分支自动更新。
-- **panel.html**：独立静态页，不随插件包发布、DSH 内打不开（404），从仓库下载双击打开；**仅供 API 检测（连通/模型存在），直连讨论入口已移除**（无确认门/预算/名单规则）；浏览器直连检测可能跨域失败，不要关浏览器安全策略绕过；正式讨论用插件工具（服务端代发）或 PWA。
-- **多平台兼容（如实）**：本包不含 APK/EXE 产物，也没有 dev 真机记录；Node CLI 与 PWA 模块有 mock/静态/模拟测试，DSH 宿主加载、手机真机安装与离线、各厂商 CORS 均待实测，不宣称全平台通过。
+### 测试与验证状态（v0.5.5）
+
+**已验证：**
+
+- 117/117 自动化测试通过（mock 接口与静态检查，零真实请求）；
+- GPT 独立复审 13/15 通过，已复现代码缺陷为 0；
+- 四种讨论模式、预算记账、喊停/停用中途生效、空回复与坏模型等异常处理，已用真实 key 小额度实测，账本与逐场用量一致；
+- Windows 便携版已在真机运行并收到 DeepSeek 真实回复，界面与记账正常；
+- CLI 已用真实 key 完成检测与调用。
+
+**待验证（如实标注，不宣称通过）：**
+
+- 手机 PWA 真机安装、离线冷启动、版本升级与各厂商 CORS 直连（千问 / Kimi 手机直连未测）；
+- DSH 主对话内真实调用与设置页/服务端同步；
+- iPhone Safari 与其他 Android 机型兼容性。
+
+### 版本记录
+
+- **v0.5.5**：独立复审修复版；预算设置同步与防呆校验强化，117 项测试全过。0.5.2–0.5.5 小版本累积至本版一次性发布。
+- **v0.5.0**：抽取独立核心 `core/`，新增手机 PWA 与独立 CLI 外壳，DSH 插件改为薄适配层。
+- **v0.4.0**：新增独立回答、交叉审查、喊停工具、成员启停与月度预算熔断；文档重构为 SKILL.md + references 分册 + evals 评测集。
+- **v0.3.0**：适配 DeepSeek 新模型（API 名不变），成员持久化，429 退避重试。
+- **v0.2.0 / v0.1.0**：技能手册与插件三工具的初始版本。
+
+### 许可证
+
+MIT License。欢迎使用、修改与分发，保留版权声明即可。问题与建议欢迎提交 Issue。
