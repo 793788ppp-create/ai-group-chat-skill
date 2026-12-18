@@ -5,8 +5,9 @@ export const NO_FLUFF = '直接回答，不要寒暄，不要复述问题，保�
 
 // 只保留最近 maxPrior 条完整发言，更早的省略并插入明确提示；
 // 单条发言超过 maxCharsPerReply 字时截断并标注。返回是否发生截断。
-export function buildPriorContext(topic, prior, style, { maxPrior = 6, maxCharsPerReply = 2000 } = {}) {
-  if (!prior.length) return { content: topic, truncated: false, omitted: 0 }
+export function buildPriorContext(topic, prior, style, { maxPrior = 6, maxCharsPerReply = 2000, searchContext = '' } = {}) {
+  const searchBlock = searchContext ? `\n\n${searchContext}` : ''
+  if (!prior.length) return { content: `${topic}${searchBlock}`, truncated: false, omitted: 0 }
   const cap = Math.max(1, Math.floor(maxPrior) || 6)
   const kept = prior.slice(-cap)
   const omitted = prior.length - kept.length
@@ -29,15 +30,23 @@ export function buildPriorContext(topic, prior, style, { maxPrior = 6, maxCharsP
       : '请接着讨论：可以补充、回应前面成员，或提出不同看法。'
   const omittedNote = omitted > 0 ? `[更早的 ${omitted} 条发言已省略，可查原始记录]\n\n` : ''
   return {
-    content: `话题：${topic}\n\n${head}\n${omittedNote}${entries.join('\n\n')}\n\n${ask}`,
+    content: `话题：${topic}${searchBlock}\n\n${head}\n${omittedNote}${entries.join('\n\n')}\n\n${ask}`,
     truncated,
     omitted,
   }
 }
 
 // 纪要：各成员回复的忠实拼接（不是主持人总结）
-export function toMarkdown(topic, results) {
+export function toMarkdown(topic, results, search = null) {
   const lines = [`# 群聊纪要：${topic}`, '']
+  if (search?.enabled) {
+    lines.push(`> 联网搜索：${search.provider}，查询 ${search.queries?.join('；') ?? ''}` +
+      (search.error ? `，搜索失败（${search.error}），成员按无联网资料发言` : `，命中 ${search.results?.length ?? 0} 条资料（全员共享同一份）`), '')
+    for (const [i, r] of (search.results ?? []).entries()) {
+      lines.push(`> [${i + 1}] ${r.title} ${r.url}`)
+    }
+    if (search.results?.length) lines.push('')
+  }
   for (const r of results) {
     lines.push(`## ${r.member}${r.round ? `（第 ${r.round} 轮）` : ''}`)
     lines.push(r.ok ? r.reply : r.skipped ? `（已跳过未调用：${r.error}）` : `（发言失败：${r.error}）`)

@@ -8,7 +8,7 @@
   "main": "src/index.js",
   "name": "ai-group-chat-core",
   "scripts": {
-    "test": "node --test test/core.test.mjs"
+    "test": "node --test test/core.test.mjs test/search.test.mjs"
   },
   "type": "module",
   "version": "0.5.5"

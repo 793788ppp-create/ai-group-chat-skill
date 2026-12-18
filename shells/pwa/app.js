@@ -2,7 +2,7 @@
 // key 只存本机浏览器存储（见 storage-local.js），不经本项目应用服务器中转；
 // 直连时浏览器将 key 发给成员配置的厂商接口。
 import { createGroupChat } from '../../core/src/index.js'
-import { createLocalStorageAdapter, keyStore, settingsStore, validateImportPayload, applyImport } from './storage-local.js'
+import { createLocalStorageAdapter, keyStore, searchKeyStore, settingsStore, memoryStore, debugLog, validateImportPayload, applyImport } from './storage-local.js'
 import { allSelection, toggleSelection, removeFromSelection, isEmptySelection, selectionOnly, selectionLabel } from './selection.js'
 import { PRESETS } from './presets.js'
 
@@ -17,7 +17,15 @@ function buildChat() {
     // key 与成员 ID + 授权 baseUrl 绑定：地址对不上视为无 key，旧 key 不发给新地址
     getApiKey: (member) => keyStore.get(member),
     maxTokensPerMember: s.maxTokensPerMember ?? 800,
+    sharedMemory: memoryStore.get(),
     monthlyBudgetTokens: s.monthlyBudgetTokens ?? 0,
+    // 联网搜索（本地版）：默认关，设置页开关；key 只存本机
+    search: {
+      enabled: s.searchEnabled === true,
+      provider: s.searchProvider ?? 'bocha',
+      monthlyLimit: s.searchMonthlyLimit ?? 900,
+    },
+    getSearchApiKey: (provider) => searchKeyStore.get(provider),
   })
 }
 
@@ -191,20 +199,32 @@ async function renderMembers() {
         <input type="password" autocomplete="off" placeholder="${m.keySet ? '已保存，输入新 key 可覆盖，留空不改' : '粘贴该厂商的 API key'}">
       </label>
       <label>模型名 <input class="modelInput" value="${esc(m.model)}"></label>
+      <label>人设（自己填，留空=无人设；发言时作为系统提示）
+        <textarea class="personaInput" rows="2" placeholder="例：你说话短句、爱挑刺、先说结论。">${esc(m.persona ?? '')}</textarea>
+      </label>
       <div class="ops">
-        <button data-op="save">保存 key/模型</button>
+        <button data-op="save">保存 key/模型/人设</button>
         <button data-op="toggle">${m.enabled ? '停用' : '启用'}</button>
         <button data-op="remove">删除</button>
       </div>`
     const keyInput = div.querySelector('input[type=password]')
     const modelInput = div.querySelector('.modelInput')
+    const personaInput = div.querySelector('.personaInput')
     div.querySelector('[data-op=save]').onclick = async () => {
       if (keyInput.value.trim() && !keyStore.set(m, keyInput.value.trim())) {
         alert(`保存 ${m.name} 的 key 失败：本机存储写入异常（可能空间不足），key 未保存。`)
         return
       }
-      if (modelInput.value.trim() && modelInput.value.trim() !== m.model) {
-        await chat.manageMembers({ action: 'update', name: m.name, model: modelInput.value.trim() })
+      const persona = personaInput.value.trim()
+      if ((modelInput.value.trim() && modelInput.value.trim() !== m.model)
+          || persona !== (m.persona ?? '')) {
+        const r = await chat.manageMembers({
+          action: 'update', name: m.name,
+          ...(modelInput.value.trim() ? { model: modelInput.value.trim() } : {}),
+          persona,
+        })
+        if (!r.ok) { alert(`保存失败：${r.error}`); return }
+        debugLog.add('info', `成员 ${m.name} 人设/模型已更新`)
       }
       // 默认只启用填了 key 的成员：填了 key 且当前停用时询问启用
       if (keyInput.value.trim() && !m.enabled &&
@@ -293,6 +313,7 @@ async function startDiscussion() {
       // 核心仍会做确认门与月度熔断/预留检查
       confirmed: needConfirm,
       onResult: (r) => {
+        if (!r.ok && !r.skipped) debugLog.add('error', `${r.member} 发言失败：${r.error}`)
         addMessage(
           r.member + (r.round ? `（第 ${r.round} 轮）` : ''),
           r.ok ? r.reply : r.skipped ? `已跳过：${r.error}` : `发言失败：${r.error}`,
@@ -315,6 +336,11 @@ async function startDiscussion() {
       if (result.monthlyUnknownTokens > 0) {
         notes.push(`请求状态未确认的待核对共 ${result.monthlyUnknownTokens} token 占用额度，` +
           '请到「设置」页待核对区核对厂商账单后核销/释放。')
+      }
+      if (result.search?.enabled) {
+        notes.push(result.search.error
+          ? `联网搜索（${result.search.provider}）失败：${result.search.error}（成员按无联网资料发言）`
+          : `联网搜索（${result.search.provider}）：命中 ${result.search.results.length} 条资料全员共享，本月已搜 ${result.search.monthlySearchUsed}/${result.search.monthlySearchLimit || '不限'} 次。`)
       }
       if (result.contextTruncated) notes.push('历史上下文已按上限截断（原始记录保留在本页）。')
       if (result.usageWarning) notes.push(result.usageWarning)
@@ -362,7 +388,7 @@ document.querySelectorAll('nav button').forEach((btn) => {
     document.querySelectorAll('nav button').forEach((b) => b.classList.toggle('active', b === btn))
     document.querySelectorAll('.view').forEach((v) =>
       v.classList.toggle('active', v.id === `view-${btn.dataset.view}`))
-    if (btn.dataset.view === 'settings') refreshUsage()
+    if (btn.dataset.view === 'settings') { refreshUsage(); refreshMemory(); renderDebug() }
   }
 })
 $('mode').onchange = () => {
@@ -436,6 +462,9 @@ function refreshSettingsInputs() {
   const s = settingsStore.get()
   $('monthlyLimit').value = s.monthlyBudgetTokens ?? 0
   $('maxTokens').value = s.maxTokensPerMember ?? 800
+  if ($('searchEnabled')) $('searchEnabled').checked = s.searchEnabled === true
+  if ($('searchProvider')) $('searchProvider').value = s.searchProvider ?? 'bocha'
+  if ($('searchMonthlyLimit')) $('searchMonthlyLimit').value = s.searchMonthlyLimit ?? 900
 }
 refreshSettingsInputs()
 // 订阅其他标签页的设置变化（保存/导入都会写 settings）：同步输入框、
@@ -472,10 +501,28 @@ $('saveSettingsBtn').onclick = () => {
     alert(`设置未保存：${problems.join('；')}。已保留原设置（月度上限 ${prev.monthlyBudgetTokens ?? 0}）。`)
     return
   }
+  const searchEnabledEl = $('searchEnabled')
+  const searchProviderEl = $('searchProvider')
+  const searchLimitEl = $('searchMonthlyLimit')
+  const rawSearchLimit = searchLimitEl ? String(searchLimitEl.value ?? '').trim() : ''
+  const searchMonthlyLimit = rawSearchLimit === '' ? (prev.searchMonthlyLimit ?? 900) : Number(rawSearchLimit)
+  if (!Number.isInteger(searchMonthlyLimit) || searchMonthlyLimit < 0) {
+    alert('设置未保存：搜索月度上限必须是非负整数（明确填 0 才是不限）。已保留原设置。')
+    return
+  }
   const ok = settingsStore.set({
     monthlyBudgetTokens: limit,
     maxTokensPerMember: maxTokens,
+    searchEnabled: searchEnabledEl ? searchEnabledEl.checked === true : prev.searchEnabled === true,
+    searchProvider: searchProviderEl?.value ?? prev.searchProvider ?? 'bocha',
+    searchMonthlyLimit,
   })
+  // 搜索 key：填了才写（留空不改已存 key），只存本机
+  const searchKeyEl = $('searchKey')
+  if (ok && searchKeyEl?.value?.trim()) {
+    searchKeyStore.set(searchProviderEl?.value ?? 'bocha', searchKeyEl.value.trim())
+    searchKeyEl.value = ''
+  }
   if (!ok) { alert('设置保存失败：本机存储写入异常（可能空间不足），设置未生效。'); return }
   chat = buildChat()
   refreshUsage(); updateEstimate()
@@ -485,7 +532,7 @@ $('saveSettingsBtn').onclick = () => {
 }
 $('clearKeysBtn').onclick = () => {
   if (!confirm('清除本机保存的全部 key？此操作不可恢复。')) return
-  const cleared = keyStore.clearAll()
+  const cleared = keyStore.clearAll() && searchKeyStore.clearAll()
   renderMembers()
   alert(cleared
     ? '全部 key 已清除。'
@@ -502,7 +549,7 @@ $('exportBtn').onclick = async () => {
   const members = (await chat.listMembers()).map(({ keySet, ...m }) => m)
   const payload = {
     app: 'ai-group-chat', version: '0.5.5', exportedAt: new Date().toISOString(),
-    members, settings: settingsStore.get(),
+    members, settings: settingsStore.get(), sharedMemory: memoryStore.get(),
     ...(withKeys ? { keys: keyStore.all() } : {}),
   }
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
@@ -542,6 +589,9 @@ $('importFile').onchange = async (e) => {
     // 快照回滚写入：成员/设置/key 任一步失败回滚到导入前，
     // 设置写入失败绝不提示导入完成
     const result = applyImport(payload, { oldMembers })
+    if (result.ok && typeof payload.sharedMemory === 'string') {
+      memoryStore.set(payload.sharedMemory.slice(0, 4000))
+    }
     chat = buildChat()
     refreshSettingsInputs()
     await renderMembers(); refreshUsage(); updateEstimate()
@@ -564,6 +614,70 @@ $('importFile').onchange = async (e) => {
   } finally {
     e.target.value = ''
   }
+}
+
+// ---------- 共享记忆与调试 ----------
+function refreshMemory() {
+  const el = $('sharedMemory')
+  if (!el) return
+  el.value = memoryStore.get()
+  $('memoryLine').textContent = el.value.trim()
+    ? `当前记忆 ${el.value.trim().length} 字，讨论时发给每位出场成员。`
+    : '当前无共享记忆。'
+}
+if ($('saveMemoryBtn')) $('saveMemoryBtn').onclick = () => {
+  const text = $('sharedMemory').value
+  if (!memoryStore.set(text)) { alert('记忆保存失败：本机存储写入异常。'); return }
+  chat = buildChat()
+  debugLog.add('info', `共享记忆已更新（${text.trim().length} 字）`)
+  refreshMemory(); updateEstimate()
+  alert('记忆已保存，下次讨论全员可见。')
+}
+if ($('clearMemoryBtn')) $('clearMemoryBtn').onclick = () => {
+  if (!confirm('清空共享记忆？成员将不再收到这段长期记忆。')) return
+  memoryStore.clear()
+  chat = buildChat()
+  debugLog.add('info', '共享记忆已清空')
+  refreshMemory(); updateEstimate()
+}
+async function renderDebug() {
+  const line = $('debugLine')
+  if (!line) return
+  const members = await chat.listMembers()
+  line.textContent = `版本 v0.5.5（迭代中）· 成员 ${members.length} 位` +
+    `（启用 ${members.filter((m) => m.enabled).length}，已填 key ${members.filter((m) => m.keySet).length}）` +
+    ` · 共享记忆 ${memoryStore.get().trim().length} 字 · 联网搜索 ${settingsStore.get().searchEnabled ? '开' : '关'}`
+  $('debugMembers').innerHTML = members.map((m) =>
+    `<p class="hint">${esc(m.name)}：${m.enabled ? '启用' : '停用'} · ${m.keySet ? 'key 已填' : '无 key'}` +
+    ` · ${esc(m.model)} · 人设 ${m.persona ? `${m.persona.length} 字` : '无'}</p>`).join('')
+    || '<p class="hint">还没有成员。</p>'
+  const logs = debugLog.list().slice(-20).reverse()
+  $('debugLogList').innerHTML = logs.length
+    ? logs.map((e) => `<p class="hint">[${esc(e.level)}] ${esc(new Date(e.at).toLocaleString())} ${esc(e.text)}</p>`).join('')
+    : '<p class="hint">暂无日志。成员发言失败、保存人设/记忆等事件会记在这里（不含 key）。</p>'
+}
+if ($('debugRefreshBtn')) $('debugRefreshBtn').onclick = renderDebug
+if ($('debugClearBtn')) $('debugClearBtn').onclick = () => {
+  if (!confirm('清空本机调试日志？')) return
+  debugLog.clear(); renderDebug()
+}
+if ($('debugExportBtn')) $('debugExportBtn').onclick = async () => {
+  const members = await chat.listMembers()
+  const payload = {
+    app: 'ai-group-chat', version: '0.5.5', exportedAt: new Date().toISOString(),
+    members: members.map((m) => ({
+      name: m.name, enabled: m.enabled, keySet: m.keySet, model: m.model,
+      personaChars: m.persona ? m.persona.length : 0,
+    })),
+    sharedMemoryChars: memoryStore.get().trim().length,
+    log: debugLog.list(),
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(blob)
+  a.download = 'ai-group-chat-debug-log.json'
+  a.click()
+  URL.revokeObjectURL(a.href)
 }
 
 // ---------- 启动 ----------

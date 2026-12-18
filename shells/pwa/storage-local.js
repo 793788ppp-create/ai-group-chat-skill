@@ -35,7 +35,7 @@
 import { validateBaseUrl } from '../../core/src/members.js'
 import {
   applyReserve, applySettle, applyReconcileUnknown,
-  listUnknownRecords, validateUsageData,
+  listUnknownRecords, validateUsageData, applySearchReserve,
 } from '../../core/src/storage-memory.js'
 
 const PREFIX = 'ai-group-chat:'
@@ -84,7 +84,7 @@ function usageBucket(data, month) {
   const bucket = data[month] ?? (data[month] = { total_tokens: 0, calls: 0, members: {} })
   if (!bucket || typeof bucket !== 'object' || Array.isArray(bucket)) return null
   // 字段类型不对算账本损坏，不静默 Number()||0 清零已花用量
-  for (const field of ['total_tokens', 'calls', 'unknown_tokens', 'unknown_calls']) {
+  for (const field of ['total_tokens', 'calls', 'unknown_tokens', 'unknown_calls', 'search_calls']) {
     if (bucket[field] !== undefined &&
         (typeof bucket[field] !== 'number' || !Number.isFinite(bucket[field]) || bucket[field] < 0)) {
       return null
@@ -251,6 +251,24 @@ function reconcileSync(args = {}) {
   return result
 }
 
+// 联网搜索月度计数：与 reserve/settle 同一账本锁内读-改-写
+function reserveSearchSync(args = {}) {
+  const { data, error } = readUsageLedger()
+  if (error) return { ok: false, reason: 'ledger_error', searchUsed: null, error }
+  if (validateUsageData(data)) {
+    return { ok: false, reason: 'ledger_error', searchUsed: null, error: LEDGER_CORRUPT }
+  }
+  const bucket = usageBucket(data, args.month)
+  if (!bucket) return { ok: false, reason: 'ledger_error', searchUsed: null, error: LEDGER_CORRUPT }
+  const result = applySearchReserve(data, args)
+  if (!result.ok) return result
+  if (!write('usage', data)) {
+    return { ok: false, reason: 'ledger_error', searchUsed: null,
+      error: '搜索计数写入本机存储失败，为防超免费额度已跳过搜索。' }
+  }
+  return result
+}
+
 function listUnknownSync(month) {
   const { data, error } = readUsageLedger()
   if (error) return { ok: false, reason: 'ledger_error', records: [], error }
@@ -275,6 +293,7 @@ export function createLocalStorageAdapter() {
     reserveUsage: (args = {}) => withLedgerLock(() => reserveSync(args)),
     settleUsage: (args = {}) => withLedgerLock(() => settleSync(args)),
     reconcileUnknown: (args = {}) => withLedgerLock(() => reconcileSync(args)),
+    reserveSearch: (args = {}) => withLedgerLock(() => reserveSearchSync(args)),
     listUnknown: (month) => withLedgerLock(() => listUnknownSync(month)),
     loadStop: () => read('stop', null),
     saveStop: (mark) => write('stop', mark),
@@ -383,11 +402,59 @@ export const keyStore = {
   },
 }
 
+// 搜索 key 存储：按 provider 分开存，只存本机；导出默认不带
+// （与成员 key 同口径，明文备份也不含搜索 key，换机需重填）。
+export const searchKeyStore = {
+  get: (provider) => read('searchKeys', {})[provider] || undefined,
+  set: (provider, key) => {
+    const all = read('searchKeys', {})
+    if (key) all[provider] = key
+    else delete all[provider]
+    return write('searchKeys', all)
+  },
+  clearAll: () => write('searchKeys', {}),
+}
+
 // 外壳设置：月度上限、单成员输出上限等。set 返回是否写入成功，
 // 调用方必须检查——写入失败绝不能提示保存/导入完成。
 export const settingsStore = {
   get: () => read('settings', {}),
   set: (patch) => write('settings', { ...read('settings', {}), ...patch }),
+}
+
+// 共享记忆：用户在设置页维护、全员可见的长期记忆文本，只存本机；
+// 讨论时注入每位成员 system 提示（core sharedMemory）。不是 key，
+// 导出配置默认携带，方便换机恢复。
+export const memoryStore = {
+  get: () => {
+    const v = read('sharedMemory', '')
+    return typeof v === 'string' ? v : ''
+  },
+  set: (text) => write('sharedMemory', String(text ?? '')),
+  clear: () => write('sharedMemory', ''),
+}
+
+// 调试日志：本机环形保存最近 50 条（错误/系统事件），设置页调试区
+// 查看与导出。写入前抹掉 key 样式字符串，日志绝不含密钥。
+const DEBUG_LOG_MAX = 50
+const scrubSecrets = (text) => String(text ?? '')
+  .replace(/sk-[A-Za-z0-9_-]{8,}/g, 'sk-***')
+  .replace(/Bearer\s+[A-Za-z0-9_.-]{8,}/gi, 'Bearer ***')
+export const debugLog = {
+  list: () => {
+    const v = read('debugLog', [])
+    return Array.isArray(v) ? v : []
+  },
+  add: (level, text) => {
+    const entries = debugLog.list()
+    entries.push({
+      at: new Date().toISOString(),
+      level: String(level ?? 'info'),
+      text: scrubSecrets(text).slice(0, 500),
+    })
+    return write('debugLog', entries.slice(-DEBUG_LOG_MAX))
+  },
+  clear: () => write('debugLog', []),
 }
 
 // ---------- 配置导入：先逐项校验、整体拒绝，再快照回滚写入 ----------

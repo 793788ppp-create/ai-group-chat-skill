@@ -10,7 +10,7 @@
 
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { createGroupChat } from '../core/src/index.js'
+import { createGroupChat, SEARCH_KEY_ENV } from '../core/src/index.js'
 import { createFileStorage } from '../core/src/storage-file.js'
 
 // 兼容旧引用：这些纯函数已迁入 core，这里转发导出
@@ -61,6 +61,10 @@ export function apply(ctx, config = {}) {
     // 上下文上限：喂给后发言者的历史最多保留最近 N 条、单条最多多少字
     contextMaxPrior: config.contextMaxPrior ?? config.context_max_prior ?? 6,
     contextMaxCharsPerReply: config.contextMaxCharsPerReply ?? config.context_max_chars_per_reply ?? 2000,
+    // 联网搜索（本地版，默认关）：config.search 同 core 形状；
+    // 搜索 key 只读环境变量（BOCHA_API_KEY 等），绝不接收明文。
+    search: config.search ?? {},
+    getSearchApiKey: (provider) => process.env[SEARCH_KEY_ENV[provider]],
   })
 
   ctx.tools.register(
@@ -115,6 +119,27 @@ export function apply(ctx, config = {}) {
           type: 'object',
           description: 'debate 模式可选：成员名 -> 立场（如 {"甲":"正方：支持上线","乙":"反方：反对上线"}）；不传则核心按出场顺序自动正反交替分配并写进 prompt',
         },
+        search_enabled: {
+          type: 'boolean',
+          description: '联网搜索开关（本地版，默认关）：true=讨论前搜一次、全员共享同一份带出处资料；搜索 key 须预先设在服务端环境变量（BOCHA_API_KEY/TAVILY_API_KEY/EXA_API_KEY/BRAVE_SEARCH_API_KEY），不要把 key 原文填进参数。话题/查询词会发给搜索厂商，敏感话题先提醒用户',
+        },
+        search_provider: {
+          type: 'string',
+          description: '搜索 provider：bocha（博查，中文优先，默认）/ tavily / exa / brave / mock（离线假结果）',
+        },
+        search_queries: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '可选精简查询词（最多 3 个，每场查询数硬上限）；不传用话题本身搜索',
+        },
+        search_monthly_limit: {
+          type: 'number',
+          description: '搜索月度次数上限（未设默认 900，压在免费额度 1000 内；0=不限）；超限跳过搜索并在结果 search.error 说明',
+        },
+        search_required: {
+          type: 'boolean',
+          description: 'true=搜索失败中止讨论（零成员调用）；默认 false=搜索失败带警告继续讨论',
+        },
         confirmed: {
           type: 'boolean',
           description: '付费确认：debate 模式任何规模都必须先确认；其他模式出场 >3 位成员 / 预估 >9 次调用 / >20000 token 时触发确认门。用户已确认出场名单、模式与预估（calls 与 token 范围）才填布尔 true；字符串/数字/对象不算确认，核心会零调用返回 needsConfirmation 与预估',
@@ -137,6 +162,15 @@ export function apply(ctx, config = {}) {
           // 字符串 "false"/"true"、数字、对象一律按未确认传核心
           // （核心再独立检查一遍，不依赖宿主参数类型校验）
           confirmed: args.confirmed === true,
+          ...(args.search_enabled !== undefined || args.search_provider !== undefined
+            ? { search: {
+                enabled: args.search_enabled === true,
+                ...(args.search_provider !== undefined ? { provider: args.search_provider } : {}),
+                ...(args.search_monthly_limit !== undefined ? { monthlyLimit: args.search_monthly_limit } : {}),
+                ...(args.search_required !== undefined ? { required: args.search_required === true } : {}),
+              },
+              ...(args.search_queries !== undefined ? { searchQueries: args.search_queries } : {}) }
+            : {}),
           stances: args.stances,
           discussionId: args.discussion_id,
         })

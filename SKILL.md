@@ -181,7 +181,8 @@ e. **成员启停口径**：服务端启停由插件 `enabled` 字段实现（�
 | 纪要（summary） | 只是各成员回复拼接，**不是**主持人总结；总结由主持人助手读结果后自己写 |
 | 设置页成员/启停开关 | **本地草稿、与服务端无同步**（DSH client 无调用服务端工具通道，页面顶部显著标注）；服务端启停以主对话成员工具为准。页面填的 key 只存浏览器 localStorage 供直连测试，不参与服务端调用 |
 | 专家会诊/匿名评审/共识决策 | 插件未原生支持，由主持人按 [references/discussion-modes.md](references/discussion-modes.md) 用 `only` 定向调用拼流程 |
-| 联网搜索/Word/论文/语音 | 插件未实现，需助手或自建空间补（见 [references/deployment.md](references/deployment.md)） |
+| 联网搜索 | 本地版已实现、未发布（v0.5.5 之后积累）：默认关，开启后讨论前搜一次全员共享带出处资料，博查/Tavily/Exa/Brave 四家，月度次数熔断默认 900；选型、免费额度与开法见 [references/web-search.md](references/web-search.md)。搜索失败默认带警告继续、主持人须明说未联网，不假装联网 |
+| Word/论文/语音 | 插件未实现，需助手或自建空间补（见 [references/deployment.md](references/deployment.md)） |
 | 手机 PWA 外壳 | 已实现界面与核心复用（shells/pwa/）；真机安装/离线冷启动/版本升级/真实 CORS 待实测，不宣称通过，如实标注于 shells/pwa/README.md |
 | 独立核心 | core/ 平台无关引擎，DSH 插件只是外壳之一；v0.5.5 全部 mock/静态测试（`npm test`，含文档自查），已发布为免费开源候选版（用户自带 key）；真机/CORS/多平台证据不足，未真机验证 |
 
@@ -198,6 +199,7 @@ e. **成员启停口径**：服务端启停由插件 `enabled` 字段实现（�
 | [references/troubleshooting.md](references/troubleshooting.md) | API 检测、成员哑火、失败分级、模型 ID 修正时 |
 | [references/deployment.md](references/deployment.md) | 无插件自建空间、数据模型、搭建验收、分期功能（Word/论文/联网）时 |
 | [references/providers.md](references/providers.md) | 选成员/模型、核对模型列表、厂商适配（如 DeepSeek 新版）、余额接口时 |
+| [references/web-search.md](references/web-search.md) | 开联网搜索、选搜索服务/申请免费额度、搜索预算与失败口径时（本地版未发布） |
 | [evals/README.md](evals/README.md) | 做行为评测、回归检查主持与插件行为时 |
 
 ## 主持人话术（底线版）

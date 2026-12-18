@@ -13,7 +13,12 @@ export { estimateTokens, estimateInputTokens, estimateDiscussion, normalizeMonth
 export { callMember, checkMember, normalizeUsage, buildMessages } from './provider.js'
 export {
   createMemoryStorage, applyReserve, applySettle, applyReconcileUnknown,
-  listUnknownRecords, validateUsageData,
+  listUnknownRecords, validateUsageData, applySearchReserve,
 } from './storage-memory.js'
+export {
+  SEARCH_PROVIDERS, SEARCH_UNIT_COST, SEARCH_KEY_ENV,
+  normalizeSearchConfig, resolveSearchQueries, normalizeSearchResults,
+  formatSearchContext, runSearchQuery, estimateSearchCost,
+} from './search.js'
 
 export const CORE_VERSION = '0.5.5'

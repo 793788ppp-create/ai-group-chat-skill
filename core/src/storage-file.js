@@ -13,7 +13,7 @@ import {
 import { dirname } from 'node:path'
 import {
   validateUsageData, applyReserve, applySettle,
-  applyReconcileUnknown, listUnknownRecords,
+  applyReconcileUnknown, listUnknownRecords, applySearchReserve,
 } from './storage-memory.js'
 
 const LOCK_TIMEOUT_MS = 5000
@@ -220,6 +220,23 @@ export function createFileStorage({ membersFile = null, usageFile = null, stopFi
         })
       } catch (err) {
         return { ok: false, reason: 'ledger_error', used: null, error: ledgerFail(err) }
+      }
+    },
+    // 联网搜索月度计数：与 reserve/settle 同一锁内读-改-写
+    reserveSearch(args) {
+      try {
+        return withUsageLock(() => {
+          const { data, error } = readUsageRaw()
+          if (error) return { ok: false, reason: 'ledger_error', searchUsed: null, error }
+          const result = applySearchReserve(data, args)
+          if (!result.ok) return result
+          try { writeUsageRaw(data) } catch (err) {
+            return { ok: false, reason: 'ledger_error', searchUsed: null, error: ledgerFail(err) }
+          }
+          return result
+        })
+      } catch (err) {
+        return { ok: false, reason: 'ledger_error', searchUsed: null, error: ledgerFail(err) }
       }
     },
     listUnknown(month) {

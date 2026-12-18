@@ -43,12 +43,14 @@ label.check input { width: auto; }
 button, .fileBtn {
   background: var(--panel); color: var(--text); border: 1px solid var(--border);
   border-radius: 10px; padding: 11px 16px; font-size: 15px; cursor: pointer;
+  min-height: 44px; touch-action: manipulation;
 }
+.fileBtn { display: inline-flex; align-items: center; }
 button.primary { background: var(--accent); color: #06222f; border-color: var(--accent); font-weight: 600; }
 button.danger { color: var(--danger); border-color: var(--danger); }
 button:disabled { opacity: .45; }
 .chips { display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0 2px; }
-.chip { border-radius: 999px; padding: 6px 14px; font-size: 14px; }
+.chip { border-radius: 999px; padding: 10px 16px; font-size: 14px; min-height: 44px; }
 .chip.selected { background: var(--accent); color: #06222f; border-color: var(--accent); font-weight: 600; }
 .chip.disabled { opacity: .4; text-decoration: line-through; }
 .hint { font-size: 12px; color: var(--muted); line-height: 1.5; }
@@ -60,15 +62,15 @@ button:disabled { opacity: .45; }
 .member .name { font-weight: 600; }
 .member .sub { font-size: 12px; color: var(--muted); word-break: break-all; }
 .member .ops { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.member .ops button { padding: 7px 12px; font-size: 13px; }
+.member .ops button { padding: 10px 14px; font-size: 14px; flex: 1; }
 h2 { font-size: 16px; margin: 22px 0 8px; }
 nav {
   display: flex; border-top: 1px solid var(--border);
   padding-bottom: env(safe-area-inset-bottom); background: var(--bg);
 }
-nav button { flex: 1; border: 0; border-radius: 0; padding: 14px 0; background: transparent; color: var(--muted); }
+nav button { flex: 1; border: 0; border-radius: 0; padding: 16px 0; min-height: 52px; background: transparent; color: var(--muted); }
 nav button.active { color: var(--accent); font-weight: 600; }
 details { margin: 14px 0; }
-summary { cursor: pointer; color: var(--muted); font-size: 14px; }
+summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 12px 0; }
 .unknown-item .ops { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
-.unknown-item .ops button { padding: 7px 12px; font-size: 13px; }
+.unknown-item .ops button { padding: 10px 14px; font-size: 14px; flex: 1; }

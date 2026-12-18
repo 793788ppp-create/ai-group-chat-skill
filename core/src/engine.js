@@ -43,8 +43,12 @@ import { estimateDiscussion, estimateInputTokens, normalizeMonthlyLimit, monthKe
 import { callMember, checkMember, buildMessages } from './provider.js'
 import {
   createMemoryStorage, validateUsageData, applyReserve, applySettle,
-  applyReconcileUnknown, listUnknownRecords, newUnknownId,
+  applyReconcileUnknown, listUnknownRecords, newUnknownId, applySearchReserve,
 } from './storage-memory.js'
+import {
+  normalizeSearchConfig, resolveSearchQueries, runSearchQuery,
+  formatSearchContext, normalizeSearchResults, estimateSearchCost,
+} from './search.js'
 
 // 自定义适配器无 reserve/settle 时的兜底：按 storage 对象串行队列，
 // 保证同一 storage 对象的多引擎读-改-写不互相覆盖。多个适配器共享
@@ -71,8 +75,18 @@ export function createGroupChat(config = {}) {
     monthlyBudgetTokens: configuredLimitNorm.ok ? configuredLimitNorm.limit : 0,
     contextMaxPrior: config.contextMaxPrior ?? 6,
     contextMaxCharsPerReply: config.contextMaxCharsPerReply ?? 2000,
+    // 共享记忆：用户维护、全员可见，注入每位成员 system 提示；
+    // 估算与实际发送同源（buildMessages 第三参），长记忆不漏算
+    sharedMemory: typeof config.sharedMemory === 'string' ? config.sharedMemory : '',
   }
   const providerOpts = { ...baseOpts, getApiKey, fetchImpl: config.fetchImpl }
+  // 联网搜索（本地版）：默认关。config.search 为引擎级默认，
+  // discuss 的 search 参数可逐场开关/覆盖；key 经 getSearchApiKey
+  // (provider) 注入（服务端读环境变量、PWA 读本机存储），
+  // searchImpl 为 custom provider 的注入实现。
+  const searchBase = config.search ?? {}
+  const getSearchApiKey = config.getSearchApiKey ?? (() => undefined)
+  const searchImpl = config.searchImpl
 
   let members = Array.isArray(config.members) ? [...config.members] : []
   let loaded = false
@@ -387,14 +401,39 @@ export function createGroupChat(config = {}) {
       const firstContent = mode === 'debate'
         ? `${topic}\n\n你的立场：${stances[m.name]}。请守住该立场发言（第 1 轮），针对前面带署名的发言逐点回应，不要改投对方。`
         : topic
-      return sum + estimateInputTokens(buildMessages(m, firstContent))
+      return sum + estimateInputTokens(buildMessages(m, firstContent, baseOpts.sharedMemory))
     }, 0)
     const estimate = estimateDiscussion({
       topic, memberCount: plannedList.length, mode, rounds,
       maxTokensPerMember: baseOpts.maxTokensPerMember,
       contextMaxPrior: contextOpts.maxPrior, baseInputTokens,
     })
-    return { topic, mode, plannedList, speakerNames, stances, rounds, contextOpts, estimate }
+    // 联网搜索计划：开关/配置在计划阶段就校验（未知 provider、
+    // 月限非法等零调用拒绝）；预估含搜索资料注入的输入 token
+    // （每位成员每次调用都带同一份资料，按字符上限估）与搜索
+    // 本身的标价预估，预览与执行同源。
+    const searchNorm = normalizeSearchConfig(searchBase, args.search)
+    if (!searchNorm.ok) return { error: searchNorm.error }
+    const search = searchNorm.config
+    const searchQueries = search.enabled
+      ? resolveSearchQueries(topic, args.searchQueries, search.maxQueriesPerDiscussion)
+      : []
+    if (search.enabled) {
+      const searchContextTokens = estimate.calls * Math.ceil(search.maxContextChars / 2)
+      estimate.estInputTokens += searchContextTokens
+      estimate.estTotalTokensMin += searchContextTokens
+      estimate.estTotalTokensMax += searchContextTokens
+      estimate.tokenRange = [estimate.estTotalTokensMin, estimate.estTotalTokensMax]
+      estimate.search = {
+        provider: search.provider,
+        queries: searchQueries,
+        maxResults: search.maxResults,
+        monthlyLimit: search.monthlyLimit,
+        estimatedCost: estimateSearchCost(search.provider, searchQueries.length),
+        note: '搜索只在讨论前做一次、全员共享同一份资料；预估已含资料注入的输入 token（按字符上限估）。',
+      }
+    }
+    return { topic, mode, plannedList, speakerNames, stances, rounds, contextOpts, estimate, search, searchQueries }
   }
 
   async function discuss(args = {}) {
@@ -408,7 +447,7 @@ export function createGroupChat(config = {}) {
         ...(plan.unknown ? { unknown: plan.unknown } : {}),
         ...(plan.disabled ? { disabled: plan.disabled } : {}) }
     }
-    const { mode, plannedList, speakerNames, stances, rounds, contextOpts, estimate } = plan
+    const { mode, plannedList, speakerNames, stances, rounds, contextOpts, estimate, search, searchQueries } = plan
     const opts = { ...providerOpts, showThinking: args.showThinking ?? baseOpts.showThinking }
     const discussionId = typeof args.discussionId === 'string' && args.discussionId
       ? args.discussionId
@@ -515,6 +554,11 @@ export function createGroupChat(config = {}) {
     activeDiscussions.set(discussion.id, discussion)
     const results = []
     let contextTruncated = false
+    // 联网搜索结果（讨论前填）：finish 透传 + 纪要带出处
+    let searchInfo = search.enabled
+      ? { enabled: true, provider: search.provider, queries: searchQueries, results: [] }
+      : { enabled: false }
+    let searchContext = ''
     const finish = (extra = {}) => {
       const successCount = results.filter((r) => r.ok).length
       const skippedCount = results.filter((r) => r.skipped).length
@@ -537,6 +581,7 @@ export function createGroupChat(config = {}) {
           : {}),
         discussionId: discussion.id,
         topic: args.topic, mode, members: speakerNames, estimate,
+        search: searchInfo,
         results, successCount, failureCount, skippedCount, contextTruncated,
         usedTokens: state.attemptUsedTokens,
         ...(state.monthlyBudgetHit ? { monthlyBudgetHit: true } : {}),
@@ -547,7 +592,7 @@ export function createGroupChat(config = {}) {
           budgetNote: '单次预算为软上限：首发按预估放行、结算后熔断，单次实际用量可能超过上限；自动重试按预估严查、超限不重试。',
         } : {}),
         ...monthlyFields(), ...restExtra,
-        summary: args.summary === false ? undefined : toMarkdown(args.topic, results),
+        summary: args.summary === false ? undefined : toMarkdown(args.topic, results, searchInfo),
         summaryNote: '纪要为各成员回复拼接；共识与分歧请主持人读 results 后自行总结'
           + (failureCount ? ` 本轮成功 ${successCount}、失败 ${failureCount}，失败成员未发言、不要替其补位。` : '')
           + (skippedCount ? ` 另有 ${skippedCount} 位成员被跳过未调用（停用/删除/变更/无审查材料/预算拦截），见 results。` : ''),
@@ -559,6 +604,87 @@ export function createGroupChat(config = {}) {
 
     try {
       await clearStaleStopMark(discussion)
+      // 联网搜索：确认门之后、成员发言之前只搜一次。先按月度
+      // 上限计数熔断（失败也计数，保守防超免费额度），再逐个
+      // 查询、合并去重、格式化为带出处的资料块注入每位成员。
+      // 默认 fail-open：搜索失败带 search.error 继续讨论；
+      // search.required=true 时 fail-closed 零成员调用。
+      if (search.enabled) {
+        if (await checkStop(discussion)) {
+          return finish({ stopped: true, stopNote: '已按要求停止：联网搜索与成员调用均未发起。' })
+        }
+        const searchFail = (error) => {
+          searchInfo = { ...searchInfo, error }
+          return search.required
+            ? finish({ stopNote: `联网搜索失败且 search.required=true，已中止讨论（零成员调用）：${error}` })
+            : null
+        }
+        let reserved
+        if (typeof storage.reserveSearch === 'function') {
+          try {
+            reserved = await storage.reserveSearch({
+              month: monthKey(), queries: searchQueries.length, limit: search.monthlyLimit,
+            })
+          } catch (err) {
+            reserved = { ok: false, reason: 'ledger_error', error: `搜索计数失败（${err?.message ?? err}）` }
+          }
+        } else {
+          reserved = await withFallbackQueue(storage, async () => {
+            const { data, error } = await loadUsage()
+            if (error) return { ok: false, reason: 'ledger_error', error }
+            const r = applySearchReserve(data, {
+              month: monthKey(), queries: searchQueries.length, limit: search.monthlyLimit,
+            })
+            if (!r.ok) return r
+            const saved = await saveUsageCompat(data)
+            return saved && saved.ok === false
+              ? { ok: false, reason: 'ledger_error', error: saved.error ?? '搜索计数写入失败' }
+              : r
+          })
+        }
+        if (!reserved.ok) {
+          const aborted = searchFail(reserved.error ?? '联网搜索被预算/账本拦截，已跳过搜索。')
+          if (aborted) return aborted
+        } else {
+          searchInfo.monthlySearchUsed = reserved.searchUsed
+          searchInfo.monthlySearchLimit = search.monthlyLimit
+          try {
+            const apiKey = search.provider === 'mock' || search.provider === 'custom'
+              ? undefined : await getSearchApiKey(search.provider)
+            const collected = []
+            for (const query of searchQueries) {
+              if (await checkStop(discussion)) {
+                return finish({ stopped: true, stopNote: '已按要求停止：搜索中断，成员未再调用。' })
+              }
+              collected.push(...await runSearchQuery({
+                provider: search.provider, query, apiKey,
+                fetchImpl: config.fetchImpl, searchImpl,
+                maxResults: search.maxResults,
+                maxSnippetChars: search.maxSnippetChars,
+                timeoutMs: search.timeoutMs, freshness: search.freshness,
+              }))
+            }
+            const merged = normalizeSearchResults(collected, {
+              maxResults: search.maxResults * searchQueries.length,
+              maxSnippetChars: search.maxSnippetChars,
+            })
+            searchInfo.results = merged
+            searchInfo.estimatedCost = estimateSearchCost(search.provider, searchQueries.length)
+            searchContext = formatSearchContext(merged, {
+              queries: searchQueries, provider: search.provider,
+              maxContextChars: search.maxContextChars,
+            })
+            searchInfo.contextChars = searchContext.length
+            if (!merged.length) {
+              const aborted = searchFail('联网搜索无结果，成员按无联网资料发言。')
+              if (aborted) return aborted
+            }
+          } catch (err) {
+            const aborted = searchFail(String(err?.message ?? err))
+            if (aborted) return aborted
+          }
+        }
+      }
       for (let round = 1; round <= rounds; round++) {
         // 交叉审查第一轮无成功回复：没有审查对象，不进第二轮白烧调用
         if (mode === 'review' && round === 2 && !results.some((r) => r.ok && r.round === 1)) {
@@ -591,7 +717,7 @@ export function createGroupChat(config = {}) {
               continue
             }
           }
-          const built = buildPriorContext(args.topic, prior, mode, contextOpts)
+          const built = buildPriorContext(args.topic, prior, mode, { ...contextOpts, searchContext })
           if (built.truncated) contextTruncated = true
           const content = mode === 'debate'
             ? `${built.content}\n\n你的立场：${stances[planned.name]}。请守住该立场发言（第 ${round} 轮），针对前面带署名的发言逐点回应，不要改投对方。`
@@ -1069,6 +1195,8 @@ export function createGroupChat(config = {}) {
       unknownRecords: records,
       members: bucket?.members ?? {},
       calls: bucket?.calls ?? 0,
+      monthlySearchUsed: bucket?.search_calls ?? 0,
+      monthlySearchLimit: normalizeSearchConfig(searchBase).config?.monthlyLimit ?? 900,
       ...(warning ? { usageWarning: warning } : {}),
     }
   }
@@ -1162,6 +1290,10 @@ export function createGroupChat(config = {}) {
       mode: plan.mode,
       rounds: plan.rounds,
       ...(plan.mode === 'debate' ? { stances: plan.stances } : {}),
+      search: plan.search.enabled
+        ? { enabled: true, provider: plan.search.provider, queries: plan.searchQueries,
+            monthlyLimit: plan.search.monthlyLimit }
+        : { enabled: false },
       estimate: plan.estimate,
     }
   }

@@ -80,7 +80,7 @@ export function validateUsageData(data) {
     if (bucket.calls !== undefined && !isNonNegNumber(bucket.calls)) {
       return `月度用量账本损坏：${month} 的 calls 不是非负数，已保留原账本未重建。`
     }
-    for (const field of ['unknown_tokens', 'unknown_calls']) {
+    for (const field of ['unknown_tokens', 'unknown_calls', 'search_calls']) {
       if (bucket[field] !== undefined && !isNonNegNumber(bucket[field])) {
         return `月度用量账本损坏：${month} 的 ${field} 不是非负数，已保留原账本未重建。`
       }
@@ -144,6 +144,7 @@ function bucketOf(data, month, create = false) {
     bucket.unknown_calls = bucket.unknown_calls ?? 0
     bucket.unknown_records = bucket.unknown_records ?? {}
     bucket.unknown_resolved = bucket.unknown_resolved ?? {}
+    bucket.search_calls = bucket.search_calls ?? 0
   }
   return bucket ?? null
 }
@@ -345,6 +346,23 @@ export function applyReconcileUnknown(data, {
   }
 }
 
+// 联网搜索月度计数（本地版）：搜索发出前先按查询数计数并查月限，
+// 失败也计数（保守口径：厂商可能已计费，宁可少搜不超免费额度）。
+// limit<=0 = 不限（仍计数）。就地修改 data，调用方负责临界区与落盘。
+export function applySearchReserve(data, { month, queries = 1, limit = 0 } = {}) {
+  const bucket = bucketOf(data, month, true)
+  const used = bucket.search_calls ?? 0
+  const q = Math.max(0, Math.trunc(Number(queries)) || 0)
+  if (Number.isFinite(limit) && limit > 0 && used + q > limit) {
+    return {
+      ok: false, reason: 'search_budget', searchUsed: used, searchLimit: limit,
+      error: `联网搜索月度预算熔断：本月已搜 ${used} 次，本次需 ${q} 次，超过月度上限 ${limit} 次，已跳过搜索（未发起搜索请求）。调高 search.monthlyLimit（0=不限）或等下月再搜。`,
+    }
+  }
+  bucket.search_calls = used + q
+  return { ok: true, searchUsed: bucket.search_calls, searchLimit: limit || 0 }
+}
+
 export function createMemoryStorage(initial = {}) {
   let members = initial.members ?? null
   // usage 就地修改、永不换引用：两个适配器以同一 initial.usage 对象
@@ -384,6 +402,11 @@ export function createMemoryStorage(initial = {}) {
       const error = ledgerError()
       if (error) return { ok: false, reason: 'ledger_error', used: null, error }
       return applyReconcileUnknown(usage, args)
+    },
+    reserveSearch(args) {
+      const error = ledgerError()
+      if (error) return { ok: false, reason: 'ledger_error', searchUsed: null, error }
+      return applySearchReserve(usage, args)
     },
     listUnknown(month) {
       const error = ledgerError()

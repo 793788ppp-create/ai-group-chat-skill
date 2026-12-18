@@ -7,6 +7,10 @@
 // DEEPSEEK_API_KEY=xxx node shells/standalone/cli.mjs "话题"
 // 选项：--mode roundtable|independent|debate|review --only 甲,乙
 //       --rounds 1|2|3（debate）--check --yes（已看预估并确认）
+// 联网搜索（本地版，默认关）：--search bocha|tavily|exa|brave|mock
+//       [--search-query 查询词] [--search-monthly-limit N] [--search-required]
+//       搜索 key 读环境变量 BOCHA_API_KEY/TAVILY_API_KEY/EXA_API_KEY/
+//       BRAVE_SEARCH_API_KEY；--mock --search mock 离线演示注入流程。
 // 待核对（请求状态未确认）核销入口（不发讨论、零调用）：
 // node shells/standalone/cli.mjs --list-unknown
 // node shells/standalone/cli.mjs --reconcile-unknown <id> --reconcile-action charge [--actual-tokens N]
@@ -16,7 +20,7 @@
 // 参数纪律：--only/--mode/--rounds 缺值（后面无参数或以 -- 开头）
 // 直接报错退出（非零），绝不把缺值当未指定而全员出场；
 // debate 任何规模先确认（--yes 或交互确认），--mock 演示同样走确认。
-import { createGroupChat } from '../../core/src/index.js'
+import { createGroupChat, SEARCH_KEY_ENV, SEARCH_PROVIDERS } from '../../core/src/index.js'
 import { createFileStorage } from '../../core/src/storage-file.js'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -30,7 +34,8 @@ const usageError = (msg) => {
 
 // 严格解析：带值选项必须有值，未知选项报错，话题为位置参数
 const opts = { mock: false, check: false, yes: false, mode: undefined, only: undefined, rounds: undefined,
-  listUnknown: false, reconcileUnknown: undefined, reconcileAction: undefined, actualTokens: undefined }
+  listUnknown: false, reconcileUnknown: undefined, reconcileAction: undefined, actualTokens: undefined,
+  search: undefined, searchQuery: undefined, searchMonthlyLimit: undefined, searchRequired: false }
 const positional = []
 const argv = process.argv.slice(2)
 for (let i = 0; i < argv.length; i++) {
@@ -38,12 +43,13 @@ for (let i = 0; i < argv.length; i++) {
   const eq = arg.startsWith('--') ? arg.indexOf('=') : -1
   const name = eq > 2 ? arg.slice(0, eq) : arg
   const inlineValue = eq > 2 ? arg.slice(eq + 1) : undefined
-  if (name === '--mock' || name === '--check' || name === '--yes' || name === '--list-unknown') {
+  if (name === '--mock' || name === '--check' || name === '--yes' || name === '--list-unknown' || name === '--search-required') {
     if (inlineValue !== undefined) usageError(`${name} 不带值`)
-    opts[name === '--list-unknown' ? 'listUnknown' : name.slice(2)] = true
+    opts[name === '--list-unknown' ? 'listUnknown' : name === '--search-required' ? 'searchRequired' : name.slice(2)] = true
   } else if (name === '--mode' || name === '--only' || name === '--rounds' ||
       name === '--reconcile-unknown' || name === '--reconcile-action' ||
-      name === '--actual-tokens') {
+      name === '--actual-tokens' || name === '--search' ||
+      name === '--search-query' || name === '--search-monthly-limit') {
     let value = inlineValue
     if (value === undefined) {
       const next = argv[i + 1]
@@ -56,7 +62,8 @@ for (let i = 0; i < argv.length; i++) {
     if (!value.trim()) usageError(`${name} 的值为空`)
     const key = { '--reconcile-unknown': 'reconcileUnknown',
       '--reconcile-action': 'reconcileAction',
-      '--actual-tokens': 'actualTokens' }[name] ?? name.slice(2)
+      '--actual-tokens': 'actualTokens', '--search-query': 'searchQuery',
+      '--search-monthly-limit': 'searchMonthlyLimit' }[name] ?? name.slice(2)
     opts[key] = value
   } else if (arg.startsWith('--')) {
     usageError(`未知选项 ${arg}`)
@@ -96,6 +103,18 @@ if (opts.reconcileUnknown !== undefined) {
 } else if (opts.reconcileAction !== undefined || opts.actualTokens !== undefined) {
   usageError('--reconcile-action/--actual-tokens 只能与 --reconcile-unknown 一起用')
 }
+if (opts.search !== undefined && !SEARCH_PROVIDERS.includes(opts.search)) {
+  usageError(`未知搜索 provider ${opts.search}，可用：${SEARCH_PROVIDERS.join(' / ')}`)
+}
+if (opts.searchMonthlyLimit !== undefined) {
+  const n = Number(opts.searchMonthlyLimit)
+  if (!Number.isInteger(n) || n < 0) usageError('--search-monthly-limit 必须是非负整数（0=不限）')
+  opts.searchMonthlyLimit = n
+}
+if ((opts.searchQuery !== undefined || opts.searchMonthlyLimit !== undefined || opts.searchRequired)
+    && opts.search === undefined) {
+  usageError('--search-query/--search-monthly-limit/--search-required 必须配 --search <provider>')
+}
 const topic = positional.join(' ') || '独立核心验证：用一句话介绍你自己'
 const mock = opts.mock
 
@@ -134,6 +153,8 @@ const chat = createGroupChat({
       }),
   getApiKey: (m) => (mock ? 'mock-key' : process.env[m.apiKeyEnv]),
   fetchImpl: mock ? mockFetch : undefined,
+  // 联网搜索 key 只读环境变量，绝不接收明文参数
+  getSearchApiKey: (provider) => process.env[SEARCH_KEY_ENV[provider]],
 })
 
 // 待核对入口：只读写本机账本，不发讨论、零厂商调用。
@@ -202,6 +223,14 @@ const discussArgs = {
   // 不硬编码 confirmed：--yes/交互确认才为 true，其余走核心确认门
   // （>3 位成员/>9 次/>20000 token/debate 先确认）
   confirmed,
+  ...(opts.search !== undefined ? {
+    search: {
+      enabled: true, provider: opts.search,
+      ...(opts.searchMonthlyLimit !== undefined ? { monthlyLimit: opts.searchMonthlyLimit } : {}),
+      ...(opts.searchRequired ? { required: true } : {}),
+    },
+    ...(opts.searchQuery !== undefined ? { searchQueries: [opts.searchQuery] } : {}),
+  } : {}),
   onResult: (r) => console.log('\n—— ' + r.member + ' ——\n' + (r.ok ? r.reply : '发言失败：' + r.error)),
 }
 let result = await chat.discuss(discussArgs)
@@ -218,6 +247,11 @@ if (result.needsConfirmation && !confirmed) {
 if (!result.ok) {
   console.error(result.results?.length ? '讨论失败：' : '讨论未开始：', result.error)
   process.exit(1)
+}
+if (result.search?.enabled) {
+  console.log(result.search.error
+    ? `\n— 联网搜索（${result.search.provider}）失败：${result.search.error}（成员按无联网资料发言）`
+    : `\n— 联网搜索（${result.search.provider}）：命中 ${result.search.results.length} 条资料全员共享，本月已搜 ${result.search.monthlySearchUsed}/${result.search.monthlySearchLimit || '不限'} 次`)
 }
 console.log(`\n— 本轮成功 ${result.successCount}、失败 ${result.failureCount}；预估 ${result.estimate.calls} 次调用 / 上限约 ${result.estimate.estTotalTokensMax} token；` +
   `本月累计 ${result.monthlyUsedTokens} token${mock ? '（mock，未产生费用）' : ''}`)

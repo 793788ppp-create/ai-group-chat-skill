@@ -376,7 +376,7 @@ test('SW 模拟：作用域隔离、激活只删自有+旧版、限定读取、�
   await installedB
   const [nameA] = [...a.cacheStore.keys()]
   const [nameB] = [...b.cacheStore.keys()]
-  assert.match(nameA, /^ai-group-chat-app-a-[a-z0-9]+-v0\.5\.5$/)
+  assert.match(nameA, /^ai-group-chat-app-a-[a-z0-9]+-v0\.5\.5-iter1$/)
   assert.notEqual(nameA, nameB)
   // 激活：删自有作用域旧缓存与已知旧版名，保留其他应用/其他部署
   a.cacheStore.set(nameA.replace('v0.5.5', 'v0.5.4'), new Map())
@@ -830,4 +830,41 @@ test('v0.5.5 页面订阅设置变化同步显示与预览（storage 事件接�
   assert.match(app, /addEventListener\('storage'/)
   assert.match(app, /ai-group-chat:settings/)
   assert.match(app, /refreshSettingsInputs\(\)/)
+})
+
+test('迭代1 人设编辑/共享记忆/调试入口与触控区', async () => {
+  const html = read('index.html')
+  for (const id of ['sharedMemory', 'saveMemoryBtn', 'clearMemoryBtn',
+    'debugLine', 'debugRefreshBtn', 'debugExportBtn', 'debugClearBtn', 'debugLogList']) {
+    assert.ok(html.includes(`id="${id}"`), `缺少 ${id}`)
+  }
+  const app = read('app.js')
+  assert.match(app, /personaInput/)
+  assert.match(app, /sharedMemory: memoryStore\.get\(\)/)
+  assert.match(app, /debugLog\.add\('error'/)
+  const css = read('styles.css')
+  assert.match(css, /min-height: 44px/)
+  // memoryStore/debugLog 本机存储：记忆可存取清空，日志抹 key 且封顶
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  }
+  try {
+    const { memoryStore, debugLog } = await import('../storage-local.js')
+    assert.equal(memoryStore.get(), '')
+    memoryStore.set('老大喜欢短句')
+    assert.equal(memoryStore.get(), '老大喜欢短句')
+    memoryStore.clear()
+    assert.equal(memoryStore.get(), '')
+    debugLog.clear()
+    debugLog.add('error', '失败 sk-abcdefgh12345678 Bearer abcdefgh12345678')
+    const [entry] = debugLog.list()
+    assert.ok(!entry.text.includes('abcdefgh12345678'), '日志不得含 key')
+    for (let i = 0; i < 60; i++) debugLog.add('info', `e${i}`)
+    assert.equal(debugLog.list().length, 50)
+  } finally {
+    delete globalThis.localStorage
+  }
 })

@@ -78,7 +78,43 @@
     <label>每位成员单次输出上限（token）
       <input id="maxTokens" type="number" min="50" step="50">
     </label>
+    <h2>联网搜索（本地版，默认关）</h2>
+    <p class="hint">开启后讨论前搜一次、全员共享同一份带出处资料（不是每人搜一遍）。话题会发给搜索厂商；搜索 key 只存本机浏览器，导出配置默认不带。免费额度与选型见 references/web-search.md：博查中文优先（新号 1000 次免费），Tavily/Exa 无需绑卡。</p>
+    <label class="check"><input type="checkbox" id="searchEnabled"> 开启联网搜索</label>
+    <label>搜索服务
+      <select id="searchProvider">
+        <option value="bocha">博查 Bocha（中文优先）</option>
+        <option value="tavily">Tavily（每月 1000 次免费、无需绑卡）</option>
+        <option value="exa">Exa（每月 $10 免费额度、无需绑卡）</option>
+        <option value="brave">Brave（每月 $5 免费额度、需绑卡）</option>
+        <option value="mock">mock（离线假结果，零费用演示）</option>
+      </select>
+    </label>
+    <label>搜索 key（只存本机，留空=不改已存 key）
+      <input id="searchKey" type="password" autocomplete="off" placeholder="填对应服务的 API key">
+    </label>
+    <label>搜索月度次数上限（默认 900，压在免费额度内；0 = 不限）
+      <input id="searchMonthlyLimit" type="number" min="0" step="10">
+    </label>
     <button id="saveSettingsBtn" class="primary">保存设置</button>
+    <h2>共享记忆（全员可见）</h2>
+    <p class="hint">这里写的内容会作为长期记忆发给每位出场成员（注入系统提示），比如你的偏好、项目背景、称呼。只存本机浏览器；导出配置默认携带。别写 key 或密码。</p>
+    <textarea id="sharedMemory" rows="4" maxlength="4000" placeholder="例：我叫Happy，学生，喜欢短句说人话；正在做AI群聊项目。"></textarea>
+    <div class="row">
+      <button id="saveMemoryBtn" class="primary">保存记忆</button>
+      <button id="clearMemoryBtn">清空记忆</button>
+    </div>
+    <p id="memoryLine" class="hint"></p>
+    <h2>调试</h2>
+    <p id="debugLine" class="hint">读取中…</p>
+    <div class="row">
+      <button id="debugRefreshBtn">刷新状态</button>
+      <button id="debugExportBtn">导出日志</button>
+      <button id="debugClearBtn">清空日志</button>
+    </div>
+    <div id="debugMembers"></div>
+    <h3>最近错误 / 事件</h3>
+    <div id="debugLogList"></div>
     <h2>待核对（请求状态未确认）</h2>
     <p id="unknownLine" class="hint">读取中…</p>
     <div id="unknownList"></div>

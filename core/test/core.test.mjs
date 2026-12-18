@@ -1472,3 +1472,32 @@ test('复审B 跨引擎同步存储：最后一步同步读到停用新版本，
   assert.match(r.results[0].error, /停用|版本/)
   assert.equal(r.monthlyReservedTokens, 0)
 })
+
+test('迭代1 共享记忆注入 system 提示，人设可清空', async () => {
+  const { buildMessages } = await import('../src/provider.js')
+  const msgs = buildMessages({ name: '甲', persona: '爱挑刺' }, '话题', '老大是学生')
+  assert.match(msgs[0].content, /爱挑刺/)
+  assert.match(msgs[0].content, /群聊共享记忆.*老大是学生/)
+  const bare = buildMessages({ name: '甲', persona: '' }, '话题', '')
+  assert.ok(!bare[0].content.includes('共享记忆'))
+  // 引擎层：sharedMemory 真的发给厂商；人设 update 传空字符串可清空
+  let sentSystem = ''
+  const chat = createGroupChat({
+    members: [{ name: '甲', baseUrl: 'https://api.example.com/v1', model: 'm', apiKeyEnv: 'K', persona: '旧人设' }],
+    getApiKey: () => 'k',
+    sharedMemory: '记住：老大爱短句',
+    fetchImpl: async (url, init) => {
+      sentSystem = JSON.parse(init.body).messages[0].content
+      return { ok: true, status: 200, json: async () => ({
+        choices: [{ message: { content: '好' } }],
+        usage: { prompt_tokens: 5, completion_tokens: 1, total_tokens: 6 },
+      }) }
+    },
+  })
+  const r = await chat.discuss({ topic: '聊聊' })
+  assert.equal(r.ok, true)
+  assert.match(sentSystem, /记住：老大爱短句/)
+  await chat.manageMembers({ action: 'update', name: '甲', persona: '' })
+  const [m] = await chat.listMembers()
+  assert.equal(m.persona, '')
+})

@@ -38,9 +38,15 @@ async function checkBlocked(shouldStop) {
 // 实际发送的 messages：system（人设+固定提示）+ user（话题/上下文）。
 // 预览/确认/预留/usage 兜底都必须按这份完整输入估算，只估 user
 // 正文会漏掉长人设（GPT v0.5.2 复审 A 项）。
-export function buildMessages(member, userContent) {
+export function buildMessages(member, userContent, sharedMemory) {
+  const memory = typeof sharedMemory === 'string' ? sharedMemory.trim() : ''
+  const system = [
+    member.persona,
+    memory ? `群聊共享记忆（用户维护，全员可见）：${memory}` : '',
+    NO_FLUFF,
+  ].filter(Boolean).join(' ')
   return [
-    { role: 'system', content: member.persona ? `${member.persona} ${NO_FLUFF}` : NO_FLUFF },
+    { role: 'system', content: system },
     { role: 'user', content: userContent },
   ]
 }
@@ -171,7 +177,7 @@ export async function callMember(member, userContent, opts) {
     const maxTokens = emptyRetried
       ? Math.min(opts.maxTokensPerMember * 2, 8000)
       : opts.maxTokensPerMember
-    const messages = buildMessages(member, userContent)
+    const messages = buildMessages(member, userContent, opts.sharedMemory)
     let reservationId = null
     if (opts.attemptGate) {
       const gate = await opts.attemptGate({
