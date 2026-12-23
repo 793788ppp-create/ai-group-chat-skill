@@ -376,7 +376,7 @@ test('SW 模拟：作用域隔离、激活只删自有+旧版、限定读取、�
   await installedB
   const [nameA] = [...a.cacheStore.keys()]
   const [nameB] = [...b.cacheStore.keys()]
-  assert.match(nameA, /^ai-group-chat-app-a-[a-z0-9]+-v0\.5\.5-iter6$/)
+  assert.match(nameA, /^ai-group-chat-app-a-[a-z0-9]+-v0\.5\.5-iter7$/)
   assert.notEqual(nameA, nameB)
   // 激活：删自有作用域旧缓存与已知旧版名，保留其他应用/其他部署
   a.cacheStore.set(nameA.replace('v0.5.5', 'v0.5.4'), new Map())
@@ -872,9 +872,9 @@ test('迭代1 人设编辑/共享记忆/调试入口与触控区', async () => {
 test('迭代2 输入防丢：话题草稿/记忆与人设未保存保护', async () => {
   const app = read('app.js')
   // 话题草稿：输入自动存、启动恢复、讨论成功清框防误触重发
-  assert.match(app, /draftStore\.set\(\$\('topic'\)\.value\)/)
+  assert.match(app, /draftStore\.set\(value, rev\)/)
   assert.match(app, /if \(draftStore\.get\(\)\) \$\('topic'\)\.value = draftStore\.get\(\)/)
-  assert.match(app, /if \(\$\('topic'\)\.value\.trim\(\) === topic\) \{\s*\n\s*\$\('topic'\)\.value = ''\s*\n\s*if \(draftStore\.clear\(\)\)/)
+  assert.match(app, /draftStore\.clearIf\(\{ rev: submittedDraftRev/)
   // 草稿不进配置导出/调试导出
   assert.ok(!/topicDraft/.test(app), 'app 不得把草稿写进导出')
   // 记忆未保存保护：非 force 刷新不冲掉，保存/清空 force
@@ -1009,7 +1009,7 @@ test('迭代5 上一轮记录多标签页同步：新一轮切换/清除停用/�
   assert.match(app, /syncDraftFromOtherTab\(e\); syncTranscriptFromOtherTab\(e\)/)
   // 新一轮：总结切过去并明示，不自动刷全文
   assert.match(app, /另一标签页完成了新一轮讨论/)
-  assert.match(app, /本页「生成总结」已切到新一轮；刷新页面可看新一轮全文/)
+  assert.match(app, /本页「生成总结」与「导出本轮记录」已切到新一轮/)
   // 清除：总结停用并明示已显示内容保留到刷新
   assert.match(app, /另一标签页已清除本机讨论记录，本页「生成总结」已停用/)
   // 同一轮不重复提示、更旧记录不盖本页新结果（按完成时间判断）
@@ -1070,9 +1070,178 @@ test('迭代6 导出本轮记录：Markdown 拼装/不含 key/按钮与总结同
   const html = read('index.html')
   const sw = read('sw.js')
   assert.match(html, /<button id="exportTranscriptBtn" disabled>导出本轮记录<\/button>/)
-  assert.match(html, /下载为 Markdown 文件存档（不含 key）/)
+  assert.match(html, /下载为 Markdown 文件存档（不导出配置中保存的API key；讨论正文可能包含敏感内容/)
   assert.match(app, /function setRecordButtonsEnabled\(enabled\)/)
   assert.match(app, /buildTranscriptMarkdown\(record, buildLocalSummary\(lastDiscussion\)\)/)
   assert.match(sw, /'\.\/transcript-export\.js'/)
-  assert.match(sw, /v0\.5\.5-iter6/)
+  assert.match(sw, /v0\.5\.5-iter7/)
+})
+
+test('P1-1 草稿revision：跨页新草稿不被旧讨论清掉，同字不同版也保留', async () => {
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  }
+  try {
+    const { draftStore } = await import('../storage-local.js')
+    // A 提交 X（rev a1），等待期间 B 保存 Y（rev b1）：A 结束只能清自己那版
+    assert.equal(draftStore.set('话题X', 'tabA:1'), 'tabA:1')
+    assert.equal(draftStore.set('话题Y', 'tabB:1'), 'tabB:1')
+    assert.equal(draftStore.clearIf({ rev: 'tabA:1', text: '话题X' }), 'kept')
+    assert.deepEqual(draftStore.getRecord(), { text: '话题Y', rev: 'tabB:1' })
+    // 同字不同版本（B 重打一遍 X）也不能被 A 清掉
+    draftStore.set('话题X', 'tabB:2')
+    assert.equal(draftStore.clearIf({ rev: 'tabA:1', text: '话题X' }), 'kept')
+    assert.equal(draftStore.get(), '话题X')
+    // 版本对上才清
+    assert.equal(draftStore.clearIf({ rev: 'tabB:2', text: '话题X' }), 'cleared')
+    assert.equal(draftStore.get(), '')
+    // 旧版纯字符串草稿可读，rev 为 null，按文本核对清除
+    store.set('ai-group-chat:topicDraft', JSON.stringify('旧草稿'))
+    assert.deepEqual(draftStore.getRecord(), { text: '旧草稿', rev: null })
+    assert.equal(draftStore.clearIf({ rev: null, text: '别的话题' }), 'kept')
+    assert.equal(draftStore.clearIf({ rev: null, text: '旧草稿' }), 'cleared')
+    // 写失败如实 failed，不假装清掉
+    draftStore.set('话题Z', 'tabA:9')
+    globalThis.localStorage.setItem = () => { throw new Error('QuotaExceededError') }
+    assert.equal(draftStore.clearIf({ rev: 'tabA:9', text: '话题Z' }), 'failed')
+  } finally {
+    delete globalThis.localStorage
+  }
+  // 界面接线：提交时记下 revision，成功后锁内比较再清
+  const app = read('app.js')
+  assert.match(app, /submittedDraftRev/)
+  assert.match(app, /draftStore\.clearIf\(/)
+  assert.match(app, /navigator\.locks/)
+})
+
+test('P1-2 成员草稿只留真改字段：另一页改模型，本页只保存key不写回旧模型', async () => {
+  const { collectMemberDraft, applyMemberDraft, memberSavePatch } =
+    await import('../member-drafts.js')
+  const base = { id: 'm1', name: '甲', model: 'old-model', persona: '旧人设' }
+  // 没编辑过：不收草稿（旧值不是草稿）
+  assert.equal(collectMemberDraft({
+    id: 'm1', persona: '旧人设', model: 'old-model',
+    basePersona: '旧人设', baseModel: 'old-model',
+  }), null)
+  // 只改人设：草稿只有人设，保存补丁也只有人设
+  const draft = collectMemberDraft({
+    id: 'm1', persona: '新人设', model: 'old-model',
+    basePersona: '旧人设', baseModel: 'old-model',
+  })
+  assert.deepEqual(Object.keys(draft).sort(), ['baseModel', 'basePersona', 'id', 'persona'])
+  // B 已把模型改成 new-model，A 保存（只填 key / 只改人设）不得写回旧模型
+  const memberNow = { ...base, model: 'new-model' }
+  assert.deepEqual(memberSavePatch(memberNow, { persona: '旧人设', model: 'old-model' }, base), {})
+  assert.deepEqual(
+    memberSavePatch(memberNow, { persona: '新人设', model: 'old-model' }, base),
+    { persona: '新人设' })
+  // 恢复草稿：未改字段跟随最新值，真改字段保留
+  const applied = applyMemberDraft(memberNow, draft)
+  assert.equal(applied.persona, '新人设')
+  assert.equal(applied.model, 'new-model')
+  assert.deepEqual(applied.conflicts, [])
+  // 同字段两页都改：保留本页并报冲突
+  const conflict = applyMemberDraft({ ...base, persona: 'B的人设' }, draft)
+  assert.equal(conflict.persona, '新人设')
+  assert.deepEqual(conflict.conflicts, ['persona'])
+  // 同名删后重建（id 变了）：旧草稿不套用
+  const rebuilt = applyMemberDraft({ ...base, id: 'm2' }, draft)
+  assert.equal(rebuilt.identityMismatch, true)
+  assert.equal(rebuilt.persona, '旧人设')
+  // 界面接线
+  const app = read('app.js')
+  assert.match(app, /collectMemberDraft/)
+  assert.match(app, /memberSavePatch/)
+})
+
+test('P1-3 导出提示改准：不导出配置key，正文可能含敏感内容', async () => {
+  const { buildTranscriptMarkdown } = await import('../transcript-export.js')
+  const marker = 'FAKE-MARKER-123456'
+  const md = buildTranscriptMarkdown({
+    topic: `话题含 ${marker}`, mode: 'roundtable', at: '2026-12-24T00:00:00.000Z',
+    results: [
+      { member: '甲', ok: true, reply: `回复含 ${marker}` },
+      { member: '乙', ok: false, error: `错误含 ${marker}` },
+    ],
+  }, `总结含 ${marker}`)
+  // 正文原样保留不无声改写，但提示必须说清正文可能含敏感内容
+  assert.ok(md.includes(marker))
+  assert.match(md, /不导出配置中保存的API key；讨论正文可能包含敏感内容/)
+  assert.doesNotMatch(md, /不含任何 key/)
+  const app = read('app.js')
+  const html = read('index.html')
+  assert.match(app, /不导出配置中保存的API key；讨论正文可能包含敏感内容/)
+  assert.match(html, /不导出配置中保存的API key；讨论正文可能包含敏感内容/)
+  assert.doesNotMatch(app, /本轮记录已导出为 Markdown 文件（不含 key）/)
+})
+
+test('P1-4 记录截断与封顶一致：边界样本落盘不超封顶且如实标记', async () => {
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  }
+  try {
+    const { transcriptStore, TRANSCRIPT_MAX_CHARS } = await import('../storage-local.js')
+    // 豆龙边界样本：64 项各 2000 字符 error + 20001 字符话题
+    const r = transcriptStore.set({
+      topic: '题'.repeat(20001), mode: 'debate', monthlyUsedTokens: 1,
+      results: Array.from({ length: 64 }, (_, i) => (
+        { member: `成员${i}`, ok: false, error: '错'.repeat(2000) })),
+    })
+    assert.equal(r.ok, true)
+    assert.equal(r.truncated, true)
+    const raw = store.get('ai-group-chat:lastTranscript')
+    assert.ok(raw.length <= TRANSCRIPT_MAX_CHARS, `落盘 ${raw.length} 超封顶`)
+    const got = transcriptStore.get()
+    assert.equal(got.truncated, true)
+    assert.ok(got.topic.length <= 20000)
+    // 读取不二次缩水：get 再序列化与落盘等长
+    assert.equal(JSON.stringify(got).length, raw.length)
+    // 话题单独超长也要标记截断
+    const t = transcriptStore.set({
+      topic: '题'.repeat(20001), results: [{ member: '甲', ok: true, reply: '好' }],
+    })
+    assert.equal(t.truncated, true)
+    assert.equal(transcriptStore.get().topic.length, 20000)
+    // results 超 64 项、error 超 2000 都标记
+    const many = transcriptStore.set({
+      topic: 'x',
+      results: Array.from({ length: 100 }, () => ({ member: '甲', ok: true, reply: '好' })),
+    })
+    assert.equal(many.truncated, true)
+    assert.equal(transcriptStore.get().results.length, 64)
+    const err = transcriptStore.set({
+      topic: 'x', results: [{ member: '甲', ok: false, error: '错'.repeat(5000) }],
+    })
+    assert.equal(err.truncated, true)
+    // 正常记录不误报截断
+    const normal = transcriptStore.set({
+      topic: '正常', results: [{ member: '甲', ok: true, reply: '好' }],
+    })
+    assert.deepEqual(normal, { ok: true, truncated: false })
+  } finally {
+    delete globalThis.localStorage
+  }
+})
+
+test('P1-5 导出目标明示：按钮旁显示话题/完成时间/截断状态', async () => {
+  const { formatRecordTarget } = await import('../transcript-export.js')
+  const line = formatRecordTarget({
+    topic: '新一轮话题', at: '2026-12-24T00:30:00.000Z', truncated: true, results: [],
+  })
+  assert.match(line, /新一轮话题/)
+  assert.match(line, /截断/)
+  assert.match(line, /2026/)
+  assert.equal(formatRecordTarget(null), '')
+  const app = read('app.js')
+  const html = read('index.html')
+  assert.match(html, /id="recordTargetLine"/)
+  assert.match(app, /formatRecordTarget\(\{ \.\.\.lastDiscussion/)
+  // 跨页同步切换后提示同时提总结与导出
+  assert.match(app, /「生成总结」与「导出本轮记录」已切到新一轮/)
 })

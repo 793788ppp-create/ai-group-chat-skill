@@ -436,16 +436,43 @@ export const memoryStore = {
 
 // 话题草稿：输入时自动存本机，刷新/重开恢复，防写一半丢失；
 // 只存本机，不进配置导出、不进调试日志。封顶防误粘贴撑爆存储。
+// 带唯一 revision（含标签页 ID）：讨论成功只清自己提交的那一版，
+// 另一标签页等待期间写的新草稿（哪怕同字）不被旧讨论清掉
+// （豆龙 2026-12-24 复审 P1-1）。旧版纯字符串草稿仍可读，rev=null。
 export const TOPIC_DRAFT_MAX = 20000
 // 草稿在 localStorage 的完整键名：界面层订阅 storage 事件做多标签页同步用
 export const DRAFT_STORAGE_KEY = `${PREFIX}topicDraft`
+const draftRecord = (v) => {
+  if (typeof v === 'string') return { text: v.slice(0, TOPIC_DRAFT_MAX), rev: null }
+  if (v && typeof v === 'object' && typeof v.text === 'string') {
+    return {
+      text: v.text.slice(0, TOPIC_DRAFT_MAX),
+      rev: typeof v.rev === 'string' && v.rev ? v.rev : null,
+    }
+  }
+  return { text: '', rev: null }
+}
 export const draftStore = {
-  get: () => {
-    const v = read('topicDraft', '')
-    return typeof v === 'string' ? v.slice(0, TOPIC_DRAFT_MAX) : ''
+  get: () => draftRecord(read('topicDraft', '')).text,
+  getRecord: () => draftRecord(read('topicDraft', '')),
+  // 成功返回本次 revision，写失败返回 false（界面据此报警）
+  set: (text, rev) => {
+    const r = typeof rev === 'string' && rev ? rev : null
+    return write('topicDraft', { text: String(text ?? '').slice(0, TOPIC_DRAFT_MAX), rev: r })
+      ? (r ?? true)
+      : false
   },
-  set: (text) => write('topicDraft', String(text ?? '').slice(0, TOPIC_DRAFT_MAX)),
-  clear: () => write('topicDraft', ''),
+  clear: () => write('topicDraft', { text: '', rev: null }),
+  // 只清指定版本：存储里已是别的 revision（另一页新草稿）返回
+  // 'kept' 不动它；版本对上清掉返回 'cleared'；写失败 'failed'。
+  // 调用方应在跨页锁内调用（界面层 navigator.locks），比较与清除
+  // 同一临界区，防比较后被另一页抢先写入。
+  clearIf: ({ rev, text } = {}) => {
+    const cur = draftRecord(read('topicDraft', ''))
+    const same = rev ? cur.rev === rev : (cur.rev === null && cur.text === String(text ?? ''))
+    if (!same) return 'kept'
+    return write('topicDraft', { text: '', rev: null }) ? 'cleared' : 'failed'
+  },
 }
 
 // 上一轮讨论记录：讨论成功后存本机，刷新/误关重开能恢复发言与
@@ -460,8 +487,13 @@ export const TRANSCRIPT_STORAGE_KEY = `${PREFIX}lastTranscript`
 const normalizeTranscript = (value) => {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
   if (typeof value.topic !== 'string' || !Array.isArray(value.results)) return null
+  // 任何一处截断（话题/results 数/error/总量封顶）都标记 truncated，
+  // 界面与导出如实标注，不假装全文都在（豆龙 2026-12-24 复审 P1-4）
+  let truncated = value.truncated === true
+  if (value.results.length > 64) truncated = true
   const results = value.results.slice(0, 64).map((r) => {
     if (!r || typeof r !== 'object') return null
+    if (typeof r.error === 'string' && r.error.length > 2000) truncated = true
     return {
       member: String(r.member ?? '未知成员').slice(0, 100),
       ...(Number.isFinite(r.round) ? { round: r.round } : {}),
@@ -474,23 +506,42 @@ const normalizeTranscript = (value) => {
         : {}),
     }
   }).filter(Boolean)
+  if (value.topic.length > TOPIC_DRAFT_MAX) truncated = true
   const out = {
     topic: value.topic.slice(0, TOPIC_DRAFT_MAX),
     mode: typeof value.mode === 'string' ? value.mode.slice(0, 30) : '',
     at: typeof value.at === 'string' ? value.at.slice(0, 40) : '',
     monthlyUsedTokens: Number.isFinite(value.monthlyUsedTokens) ? value.monthlyUsedTokens : 0,
     results,
-    ...(value.truncated === true ? { truncated: true } : {}),
+    ...(truncated ? { truncated: true } : {}),
   }
-  const size = JSON.stringify(out).length
-  if (size > TRANSCRIPT_MAX_CHARS) {
-    const ratio = TRANSCRIPT_MAX_CHARS / size
-    for (const r of out.results) {
-      if (typeof r.reply === 'string') {
-        r.reply = r.reply.slice(0, Math.max(0, Math.floor(r.reply.length * ratio)))
+  // 总量封顶按最终序列化长度反复限缩：先按比例缩最长的正文字段
+  // （reply/error/topic），仍超就丢末尾 results，保证落盘 <= 封顶；
+  // 读取时再 normalize 不二次缩水（已封顶且标记保留）。
+  let size = JSON.stringify(out).length
+  while (size > TRANSCRIPT_MAX_CHARS) {
+    out.truncated = true
+    const fields = [
+      { get: () => out.topic, set: (v) => { out.topic = v } },
+      ...out.results.flatMap((r) => [
+        ...(typeof r.reply === 'string'
+          ? [{ get: () => r.reply, set: (v) => { r.reply = v } }] : []),
+        ...(typeof r.error === 'string'
+          ? [{ get: () => r.error, set: (v) => { r.error = v } }] : []),
+      ]),
+    ].filter((f) => f.get().length > 0)
+    if (!fields.length) {
+      if (!out.results.length) break
+      out.results.pop()
+    } else {
+      const excess = size - TRANSCRIPT_MAX_CHARS
+      const totalText = fields.reduce((s, f) => s + f.get().length, 0)
+      for (const f of fields) {
+        const cut = Math.max(1, Math.ceil(excess * f.get().length / totalText))
+        f.set(f.get().slice(0, Math.max(0, f.get().length - cut)))
       }
     }
-    out.truncated = true
+    size = JSON.stringify(out).length
   }
   return out
 }

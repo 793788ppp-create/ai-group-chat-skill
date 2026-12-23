@@ -1,6 +1,8 @@
 // 本轮讨论记录导出：把话题与各成员发言拼成 Markdown 文本供下载存档。
 // 纯函数、不碰存储与 DOM；只用记录里已有字段（话题/模式/时间/发言/用量），
-// 绝不读 key，导出文件不含任何密钥。截断保存的记录如实标注。
+// 不读配置里保存的 API key；但话题/回复/错误/总结原文照录，
+// 正文里若贴过敏感内容会一并导出，提示必须说清（豆龙 P1-3）。
+// 截断保存的记录如实标注。
 export function buildTranscriptMarkdown(record, summaryText = '') {
   const results = Array.isArray(record?.results) ? record.results : []
   const lines = [
@@ -31,8 +33,22 @@ export function buildTranscriptMarkdown(record, summaryText = '') {
     lines.push('')
   }
   if (summaryText) lines.push('## 主持人总结', '', summaryText, '')
-  lines.push('---', '由 AI群聊导出；不含任何 key。成员引文/数据未联网核查，标记待核实。')
+  lines.push('---',
+    '由 AI群聊导出；不导出配置中保存的API key；讨论正文可能包含敏感内容，分享前请先检查。' +
+    '成员引文/数据未联网核查，标记待核实。')
   return lines.join('\n')
+}
+
+// 导出按钮旁的目标明示：跨页同步切换记录后，屏幕正文可能还是
+// 旧话题，点导出前能确认导的是哪一轮（豆龙 P1-5）。
+export function formatRecordTarget(record) {
+  if (!record) return ''
+  const topic = String(record.topic ?? '')
+  const shown = topic.length > 40 ? `${topic.slice(0, 40)}…` : topic
+  const when = record.at && !Number.isNaN(Date.parse(record.at))
+    ? new Date(record.at).toLocaleString() : '时间未知'
+  return `当前记录：${shown}（完成于 ${when}${record.truncated ? '，截断版' : ''}），` +
+    '「生成总结」与「导出本轮记录」都针对这一轮。'
 }
 
 // 文件名只用完成时间（无时间用导出时刻），不把话题塞进文件名，

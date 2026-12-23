@@ -16,7 +16,7 @@ const SCOPE_ID = (() => {
   return `${readable}-${hash.toString(36)}`
 })()
 const CACHE_PREFIX = `ai-group-chat-${SCOPE_ID}-`
-const CACHE = `${CACHE_PREFIX}v0.5.5-iter6`
+const CACHE = `${CACHE_PREFIX}v0.5.5-iter7`
 // 作用域隔离前的旧版缓存名（已知名单，激活时一并清理）
 const LEGACY_CACHES = ['ai-group-chat-v0.5.0', 'ai-group-chat-v0.5.1']
 const SHELL_FILES = [
@@ -29,6 +29,7 @@ const SHELL_FILES = [
   './storage-local.js',
   './selection.js',
   './transcript-export.js',
+  './member-drafts.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   '../../core/src/index.js',

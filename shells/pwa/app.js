@@ -5,7 +5,8 @@ import { createGroupChat } from '../../core/src/index.js'
 import { createLocalStorageAdapter, keyStore, searchKeyStore, settingsStore, memoryStore, draftStore, DRAFT_STORAGE_KEY, TOPIC_DRAFT_MAX, transcriptStore, TRANSCRIPT_STORAGE_KEY, debugLog, validateImportPayload, applyImport } from './storage-local.js'
 import { allSelection, toggleSelection, removeFromSelection, isEmptySelection, selectionOnly, selectionLabel } from './selection.js'
 import { PRESETS } from './presets.js'
-import { buildTranscriptMarkdown, transcriptFilename } from './transcript-export.js'
+import { buildTranscriptMarkdown, transcriptFilename, formatRecordTarget } from './transcript-export.js'
+import { collectMemberDraft, applyMemberDraft, memberSavePatch } from './member-drafts.js'
 
 const $ = (id) => document.getElementById(id)
 
@@ -47,6 +48,12 @@ function setRecordButtonsEnabled(enabled) {
   $('summaryBtn').disabled = !enabled
   const b = $('exportTranscriptBtn')
   if (b) b.disabled = !enabled
+  // 按钮旁明示当前记录是哪一轮：跨页同步切换后屏幕正文可能还是
+  // 旧话题，导出/总结前能确认目标（豆龙 P1-5）
+  const line = $('recordTargetLine')
+  if (line) line.textContent = enabled && lastDiscussion
+    ? formatRecordTarget({ ...lastDiscussion, at: lastDiscussion.at ?? lastDiscussionAt })
+    : ''
 }
 
 // ---------- 通用 ----------
@@ -204,16 +211,22 @@ async function renderMembers({ preserveDrafts = true } = {}) {
   // 名单状态明示：未指定全员 / 主动指定子集 / 空选，三者界面可区分
   $('selectionLine').textContent = selectionLabel(
     selection, members.filter((m) => m.enabled).map((m) => m.name))
-  // 成员列表：清列表前一刻收草稿，等待期间新打的字不被旧值盖掉
+  // 成员列表：清列表前一刻收草稿，等待期间新打的字不被旧值盖掉。
+  // 只收相对本页基线真改过的字段：没编辑过的旧值不是草稿，
+  // 另一页更新后本页跟随新值，不把旧人设/模型带回来（豆龙 P1-2）
   const drafts = new Map()
   if (preserveDrafts) {
     document.querySelectorAll('#memberList .member').forEach((card) => {
       const name = card.dataset.memberName
       if (!name) return
-      drafts.set(name, {
+      const draft = collectMemberDraft({
+        id: card.dataset.memberId,
         persona: card.querySelector('.personaInput')?.value ?? '',
         model: card.querySelector('.modelInput')?.value ?? '',
+        basePersona: card.dataset.basePersona ?? '',
+        baseModel: card.dataset.baseModel ?? '',
       })
+      if (draft) drafts.set(name, draft)
     })
   }
   $('memberList').innerHTML = ''
@@ -221,6 +234,10 @@ async function renderMembers({ preserveDrafts = true } = {}) {
     const div = document.createElement('div')
     div.className = 'member'
     div.dataset.memberName = m.name
+    div.dataset.memberId = m.id ?? ''
+    // 本页加载基线：判断哪些字段是用户真改过的
+    div.dataset.basePersona = m.persona ?? ''
+    div.dataset.baseModel = m.model ?? ''
     div.innerHTML = `
       <div class="head"><span class="name">${esc(m.name)}</span>
       <span class="badge">${m.enabled ? '启用中' : '已停用'} · ${m.keySet ? 'key 已填' : '无 key'}</span></div>
@@ -247,11 +264,24 @@ async function renderMembers({ preserveDrafts = true } = {}) {
       draftNote.hidden = personaInput.value === savedPersona && modelInput.value === m.model
     }
     const draft = drafts.get(m.name)
+    let draftWarned = false
     if (draft) {
-      personaInput.value = draft.persona
-      modelInput.value = draft.model
+      const applied = applyMemberDraft(m, draft)
+      personaInput.value = applied.persona
+      modelInput.value = applied.model
+      if (applied.identityMismatch) {
+        draftWarned = true
+        draftNote.hidden = false
+        draftNote.textContent = '同名成员已被删除重建，旧的未保存修改未套用（防串到新成员）。'
+      } else if (applied.conflicts.length) {
+        draftWarned = true
+        draftNote.hidden = false
+        draftNote.textContent = '另一标签页也改了' +
+          applied.conflicts.map((f) => (f === 'persona' ? '人设' : '模型')).join('、') +
+          '，本页未保存修改已保留，点保存将覆盖另一页的值。'
+      }
     }
-    markDraft()
+    if (!draftWarned) markDraft()
     personaInput.oninput = markDraft
     modelInput.oninput = markDraft
     div.querySelector('[data-op=save]').onclick = async () => {
@@ -260,13 +290,13 @@ async function renderMembers({ preserveDrafts = true } = {}) {
         return
       }
       const persona = personaInput.value.trim()
-      if ((modelInput.value.trim() && modelInput.value.trim() !== m.model)
-          || persona !== (m.persona ?? '')) {
-        const r = await chat.manageMembers({
-          action: 'update', name: m.name,
-          ...(modelInput.value.trim() ? { model: modelInput.value.trim() } : {}),
-          persona,
-        })
+      // 只提交相对本页基线真改过的字段：本页没改的字段哪怕输入框
+      // 是旧值也不写回，防覆盖另一标签页刚改的模型/人设（豆龙 P1-2）
+      const patch = memberSavePatch(m,
+        { persona: personaInput.value, model: modelInput.value },
+        { persona: div.dataset.basePersona ?? '', model: div.dataset.baseModel ?? '' })
+      if (Object.keys(patch).length) {
+        const r = await chat.manageMembers({ action: 'update', name: m.name, ...patch })
         if (!r.ok) { alert(`保存失败：${r.error}`); return }
         debugLog.add('info', `成员 ${m.name} 人设/模型已更新`)
       }
@@ -275,9 +305,11 @@ async function renderMembers({ preserveDrafts = true } = {}) {
           confirm(`已保存 ${m.name} 的 key，现在启用这位成员吗？`)) {
         await chat.manageMembers({ action: 'enable', name: m.name })
       }
-      // 输入框归一到已保存值，重渲染收草稿时不会误报未保存
+      // 输入框归一到已保存值并更新基线，重渲染收草稿时不会误报未保存
       personaInput.value = persona
       modelInput.value = modelInput.value.trim() || m.model
+      div.dataset.basePersona = personaInput.value
+      div.dataset.baseModel = modelInput.value
       renderMembers(); updateEstimate()
     }
     div.querySelector('[data-op=toggle]').onclick = async () => {
@@ -346,6 +378,11 @@ async function startDiscussion() {
     `预估 ${preview.estimate.calls} 次调用，token 上限约 ${preview.estimate.estTotalTokensMax}。\n` +
     '话题会分别发给每位成员背后的厂商并真实扣费。确认开始？')) return
 
+  // 记下本次提交对应的草稿版本：成功后只清这一版，另一标签页
+  // 等待期间写的新草稿保留（豆龙 P1-1）
+  await draftSaveChain
+  const submittedDraftRev = lastSavedDraft.trim() === topic ? lastSavedDraftRev : null
+  const submittedDraftText = lastSavedDraft
   discussing = true
   $('sendBtn').disabled = true
   $('stopBtn').disabled = false
@@ -375,16 +412,31 @@ async function startDiscussion() {
       addMessage('系统', result.error, '', 'system failed')
     } else {
       lastDiscussion = result
-      // 讨论成功后清话题框+草稿，防误触「开始讨论」把同一话题
-      // 重发一遍重复扣费；讨论期间新写的话题（与已发不同）不清除。
-      // 失败/取消确认不走这里，话题保留可改后重发。
+      const finishedAt = new Date().toISOString()
+      lastDiscussionAt = finishedAt
+      // 讨论成功后清话题框+自己提交的那版草稿，防误触重发重复
+      // 扣费；另一标签页等待期间写的新草稿（哪怕同字）保留并
+      // 同步到本页话题框。失败/取消确认不走这里，话题保留可重发。
       if ($('topic').value.trim() === topic) {
-        $('topic').value = ''
-        if (draftStore.clear()) {
+        const clearResult = await withDraftLock(() =>
+          draftStore.clearIf({ rev: submittedDraftRev, text: submittedDraftText }))
+        if (clearResult === 'cleared') {
+          $('topic').value = ''
           lastSavedDraft = ''
+          lastSavedDraftRev = null
           draftSaveFailed = false
           setDraftLine('')
+        } else if (clearResult === 'kept') {
+          const cur = draftStore.getRecord()
+          $('topic').value = cur.text
+          lastSavedDraft = cur.text
+          lastSavedDraftRev = cur.rev
+          draftSaveFailed = false
+          setDraftLine(cur.text
+            ? '另一标签页在讨论期间写了新草稿，已保留并同步到话题框，没有被本轮讨论清掉。'
+            : '')
         } else {
+          $('topic').value = ''
           // 清不掉就明说：刷新后旧话题会回来，防误触重发重复扣费
           setDraftLine('讨论已结束，但本机草稿没清掉（存储写入失败）：刷新后旧话题可能回来，别误触重发。')
         }
@@ -392,8 +444,6 @@ async function startDiscussion() {
       setRecordButtonsEnabled(true)
       // 上一轮记录存本机：刷新/误关不丢已花 token 的结果；
       // 存下/截断/写失败都明示，不静默。失败的讨论不覆盖旧记录。
-      const finishedAt = new Date().toISOString()
-      lastDiscussionAt = finishedAt
       const saved = transcriptStore.set({
         topic, mode, at: finishedAt,
         monthlyUsedTokens: result.monthlyUsedTokens,
@@ -486,43 +536,71 @@ $('rounds').onchange = updateEstimate
 // 刷新会丢，绝不静默假装已保存。lastSavedDraft 是本页已知已落盘
 // 的草稿值，多标签页同步时靠它判断本页有没有未同步的新内容。
 let lastSavedDraft = ''
+let lastSavedDraftRev = null
 let draftSaveFailed = false
+// 本标签页唯一 ID + 递增计数 = 草稿 revision：讨论成功只清自己
+// 提交的那一版，另一页等待期间写的新草稿不被清掉（豆龙 P1-1）
+const draftTabId = Math.random().toString(36).slice(2, 10)
+let draftRevCounter = 0
+const nextDraftRev = () => `${draftTabId}:${++draftRevCounter}`
+// 草稿写入/清除走同一跨页锁（Web Locks 可用时），比较与清除
+// 同一临界区；不可用时退回同步比较清除（revision 仍挡住新草稿）
+function withDraftLock(fn) {
+  if (typeof navigator !== 'undefined' && navigator.locks?.request) {
+    return navigator.locks.request('ai-group-chat:topic-draft', fn)
+  }
+  return Promise.resolve().then(fn)
+}
+let draftSaveChain = Promise.resolve()
 function setDraftLine(text) {
   const el = $('draftLine')
   if (el) el.textContent = text
 }
 function saveDraft() {
-  const value = $('topic').value
-  if (draftStore.set($('topic').value)) {
-    const recovered = draftSaveFailed
-    draftSaveFailed = false
-    lastSavedDraft = value.slice(0, TOPIC_DRAFT_MAX)
-    if (!value) setDraftLine('')
-    else if (value.length > TOPIC_DRAFT_MAX) {
-      setDraftLine(`草稿已自动存本机（只存前 ${TOPIC_DRAFT_MAX} 字，超出部分刷新会丢）。`)
+  // 串行化本页写入并在锁内落盘：快速打字只写最新值，revision
+  // 与落盘内容一一对应
+  draftSaveChain = draftSaveChain.then(() => withDraftLock(() => {
+    const value = $('topic').value
+    const rev = nextDraftRev()
+    if (draftStore.set(value, rev)) {
+      const recovered = draftSaveFailed
+      draftSaveFailed = false
+      lastSavedDraft = value.slice(0, TOPIC_DRAFT_MAX)
+      lastSavedDraftRev = rev
+      if (!value) setDraftLine('')
+      else if (value.length > TOPIC_DRAFT_MAX) {
+        setDraftLine(`草稿已自动存本机（只存前 ${TOPIC_DRAFT_MAX} 字，超出部分刷新会丢）。`)
+      } else {
+        setDraftLine(`${recovered ? '草稿已恢复自动保存' : '草稿已自动存本机'}（${value.length} 字），刷新/重开不丢。`)
+      }
     } else {
-      setDraftLine(`${recovered ? '草稿已恢复自动保存' : '草稿已自动存本机'}（${value.length} 字），刷新/重开不丢。`)
+      draftSaveFailed = true
+      setDraftLine('警告：草稿没存下（本机存储写入失败，可能空间不足），刷新/关页面会丢这段话题。先别关页面，可先复制备份。')
     }
-  } else {
-    draftSaveFailed = true
-    setDraftLine('警告：草稿没存下（本机存储写入失败，可能空间不足），刷新/关页面会丢这段话题。先别关页面，可先复制备份。')
-  }
+  })).catch(() => {})
+  return draftSaveChain
 }
 // 另一标签页改/清了草稿：本页没在写新内容时跟随同步（含对方讨论
 // 成功清草稿，本页旧话题一并清掉防误触重发）；本页正在打字或有
 // 未落盘内容时绝不覆盖，明示继续打字以本页为准。
 function syncDraftFromOtherTab(e) {
   let stored = ''
+  let storedRev = null
   try {
     const v = e.newValue === null ? '' : JSON.parse(e.newValue)
-    stored = typeof v === 'string' ? v.slice(0, TOPIC_DRAFT_MAX) : ''
+    if (typeof v === 'string') stored = v.slice(0, TOPIC_DRAFT_MAX)
+    else if (v && typeof v === 'object' && typeof v.text === 'string') {
+      stored = v.text.slice(0, TOPIC_DRAFT_MAX)
+      storedRev = typeof v.rev === 'string' && v.rev ? v.rev : null
+    }
   } catch { return }
-  if (stored === lastSavedDraft) return
+  if (stored === lastSavedDraft && storedRev === lastSavedDraftRev) return
   const current = $('topic').value
-  if (stored === current) { lastSavedDraft = stored; return }
+  if (stored === current) { lastSavedDraft = stored; lastSavedDraftRev = storedRev; return }
   if (current === lastSavedDraft && document.activeElement !== $('topic')) {
     $('topic').value = stored
     lastSavedDraft = stored
+    lastSavedDraftRev = storedRev
     draftSaveFailed = false
     setDraftLine(stored ? `草稿已从另一标签页同步（${stored.length} 字），刷新不丢。` : '')
     updateEstimate()
@@ -558,7 +636,8 @@ function syncTranscriptFromOtherTab(e) {
     $('clearTranscriptBtn').disabled = false
     addMessage('系统',
       `另一标签页完成了新一轮讨论（话题：${stored.topic.slice(0, 60)}${stored.topic.length > 60 ? '…' : ''}），` +
-      '本页「生成总结」已切到新一轮；刷新页面可看新一轮全文。', '', 'system')
+      '本页「生成总结」与「导出本轮记录」已切到新一轮（按钮旁已标明当前记录）；' +
+      '页面正文仍是旧话题，刷新页面可看新一轮全文。', '', 'system')
     return
   }
   // 记录没了：分清清掉的是不是本页这一轮。清的是更旧记录、
@@ -578,7 +657,8 @@ function syncTranscriptFromOtherTab(e) {
 $('summaryBtn').onclick = () => {
   if (lastDiscussion) addMessage('主持人', buildLocalSummary(lastDiscussion))
 }
-// 导出本轮记录为 Markdown 文件（话题/各成员发言/本地总结），不含 key；
+// 导出本轮记录为 Markdown 文件（话题/各成员发言/本地总结）：
+// 不导出配置中保存的API key；讨论正文可能包含敏感内容。
 // 恢复的上一轮、另一页同步过来的新一轮同样可导，启停与总结按钮一致。
 if ($('exportTranscriptBtn')) $('exportTranscriptBtn').onclick = () => {
   if (!lastDiscussion) return
@@ -590,7 +670,9 @@ if ($('exportTranscriptBtn')) $('exportTranscriptBtn').onclick = () => {
   a.download = transcriptFilename(record.at)
   a.click()
   URL.revokeObjectURL(a.href)
-  addMessage('系统', '本轮记录已导出为 Markdown 文件（不含 key）。', '', 'system')
+  addMessage('系统',
+    '本轮记录已导出为 Markdown 文件（不导出配置中保存的API key；讨论正文可能包含敏感内容，分享前请先检查）。',
+    '', 'system')
 }
 $('clearTranscriptBtn').onclick = () => {
   if (!confirm('清除本机保存的上一轮讨论记录？页面上已显示的内容保留到刷新，刷新后不再恢复。')) return
@@ -920,7 +1002,8 @@ if ('serviceWorker' in navigator) {
 }
 // 恢复未发出去的话题草稿（刷新/重开不丢）
 if (draftStore.get()) $('topic').value = draftStore.get()
-lastSavedDraft = draftStore.get()
+lastSavedDraft = draftStore.getRecord().text
+lastSavedDraftRev = draftStore.getRecord().rev
 if (lastSavedDraft) {
   setDraftLine(`已恢复上次未发草稿（${lastSavedDraft.length} 字），改完点「开始讨论」。`)
 }
