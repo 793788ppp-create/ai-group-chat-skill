@@ -434,6 +434,77 @@ export const memoryStore = {
   clear: () => write('sharedMemory', ''),
 }
 
+// 话题草稿：输入时自动存本机，刷新/重开恢复，防写一半丢失；
+// 只存本机，不进配置导出、不进调试日志。封顶防误粘贴撑爆存储。
+export const TOPIC_DRAFT_MAX = 20000
+// 草稿在 localStorage 的完整键名：界面层订阅 storage 事件做多标签页同步用
+export const DRAFT_STORAGE_KEY = `${PREFIX}topicDraft`
+export const draftStore = {
+  get: () => {
+    const v = read('topicDraft', '')
+    return typeof v === 'string' ? v.slice(0, TOPIC_DRAFT_MAX) : ''
+  },
+  set: (text) => write('topicDraft', String(text ?? '').slice(0, TOPIC_DRAFT_MAX)),
+  clear: () => write('topicDraft', ''),
+}
+
+// 上一轮讨论记录：讨论成功后存本机，刷新/误关重开能恢复发言与
+// 总结（花了 token 的结果不因刷新全丢）。只留上一轮、新一轮成功
+// 后覆盖；只存本机，不进配置导出、不进调试日志。字段白名单：
+// 只落话题/模式/成员名/轮次/成败/回复或错误/用量，多余字段
+// （含任何 key 样式字段）一律不落盘。总量封顶，超限按比例截断
+// 各回复并标记 truncated，界面明示，不假装全文都在。
+export const TRANSCRIPT_MAX_CHARS = 120000
+// 记录在 localStorage 的完整键名：界面层订阅 storage 事件做多标签页同步用
+export const TRANSCRIPT_STORAGE_KEY = `${PREFIX}lastTranscript`
+const normalizeTranscript = (value) => {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  if (typeof value.topic !== 'string' || !Array.isArray(value.results)) return null
+  const results = value.results.slice(0, 64).map((r) => {
+    if (!r || typeof r !== 'object') return null
+    return {
+      member: String(r.member ?? '未知成员').slice(0, 100),
+      ...(Number.isFinite(r.round) ? { round: r.round } : {}),
+      ok: r.ok === true,
+      ...(r.skipped === true ? { skipped: true } : {}),
+      ...(typeof r.reply === 'string' ? { reply: r.reply } : {}),
+      ...(typeof r.error === 'string' ? { error: r.error.slice(0, 2000) } : {}),
+      ...(r.usage && Number.isFinite(r.usage.total_tokens)
+        ? { usage: { total_tokens: r.usage.total_tokens, ...(r.usage.estimated ? { estimated: true } : {}) } }
+        : {}),
+    }
+  }).filter(Boolean)
+  const out = {
+    topic: value.topic.slice(0, TOPIC_DRAFT_MAX),
+    mode: typeof value.mode === 'string' ? value.mode.slice(0, 30) : '',
+    at: typeof value.at === 'string' ? value.at.slice(0, 40) : '',
+    monthlyUsedTokens: Number.isFinite(value.monthlyUsedTokens) ? value.monthlyUsedTokens : 0,
+    results,
+    ...(value.truncated === true ? { truncated: true } : {}),
+  }
+  const size = JSON.stringify(out).length
+  if (size > TRANSCRIPT_MAX_CHARS) {
+    const ratio = TRANSCRIPT_MAX_CHARS / size
+    for (const r of out.results) {
+      if (typeof r.reply === 'string') {
+        r.reply = r.reply.slice(0, Math.max(0, Math.floor(r.reply.length * ratio)))
+      }
+    }
+    out.truncated = true
+  }
+  return out
+}
+export const transcriptStore = {
+  get: () => normalizeTranscript(read('lastTranscript', null)),
+  // 返回 { ok, truncated }：写失败 ok=false，界面明示刷新会丢
+  set: (value) => {
+    const normalized = normalizeTranscript(value)
+    if (!normalized) return { ok: false, truncated: false }
+    return { ok: write('lastTranscript', normalized), truncated: normalized.truncated === true }
+  },
+  clear: () => write('lastTranscript', null),
+}
+
 // 调试日志：本机环形保存最近 50 条（错误/系统事件），设置页调试区
 // 查看与导出。写入前抹掉 key 样式字符串，日志绝不含密钥。
 const DEBUG_LOG_MAX = 50

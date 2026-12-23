@@ -376,7 +376,7 @@ test('SW 模拟：作用域隔离、激活只删自有+旧版、限定读取、�
   await installedB
   const [nameA] = [...a.cacheStore.keys()]
   const [nameB] = [...b.cacheStore.keys()]
-  assert.match(nameA, /^ai-group-chat-app-a-[a-z0-9]+-v0\.5\.5-iter1$/)
+  assert.match(nameA, /^ai-group-chat-app-a-[a-z0-9]+-v0\.5\.5-iter6$/)
   assert.notEqual(nameA, nameB)
   // 激活：删自有作用域旧缓存与已知旧版名，保留其他应用/其他部署
   a.cacheStore.set(nameA.replace('v0.5.5', 'v0.5.4'), new Map())
@@ -867,4 +867,212 @@ test('迭代1 人设编辑/共享记忆/调试入口与触控区', async () => {
   } finally {
     delete globalThis.localStorage
   }
+})
+
+test('迭代2 输入防丢：话题草稿/记忆与人设未保存保护', async () => {
+  const app = read('app.js')
+  // 话题草稿：输入自动存、启动恢复、讨论成功清框防误触重发
+  assert.match(app, /draftStore\.set\(\$\('topic'\)\.value\)/)
+  assert.match(app, /if \(draftStore\.get\(\)\) \$\('topic'\)\.value = draftStore\.get\(\)/)
+  assert.match(app, /if \(\$\('topic'\)\.value\.trim\(\) === topic\) \{\s*\n\s*\$\('topic'\)\.value = ''\s*\n\s*if \(draftStore\.clear\(\)\)/)
+  // 草稿不进配置导出/调试导出
+  assert.ok(!/topicDraft/.test(app), 'app 不得把草稿写进导出')
+  // 记忆未保存保护：非 force 刷新不冲掉，保存/清空 force
+  assert.match(app, /el\.value !== memoryLoadedValue && el\.value !== stored/)
+  assert.match(app, /refreshMemory\(\{ force: true \}\)/)
+  // 人设/模型草稿：重渲染收草稿恢复并标注，key 输入不收，导入丢弃旧草稿
+  assert.match(app, /preserveDrafts = true/)
+  assert.match(app, /draftNote/)
+  assert.match(app, /renderMembers\(\{ preserveDrafts: false \}\)/)
+  assert.ok(!/drafts\.set\([^)]*key/i.test(app), 'key 输入不得收草稿')
+  // draftStore 本机存储：存取/清空/封顶
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  }
+  try {
+    const { draftStore, TOPIC_DRAFT_MAX } = await import('../storage-local.js')
+    draftStore.clear()
+    assert.equal(draftStore.get(), '')
+    draftStore.set('写一半的话题')
+    assert.equal(draftStore.get(), '写一半的话题')
+    draftStore.set('x'.repeat(TOPIC_DRAFT_MAX + 100))
+    assert.equal(draftStore.get().length, TOPIC_DRAFT_MAX)
+    draftStore.clear()
+    assert.equal(draftStore.get(), '')
+  } finally {
+    delete globalThis.localStorage
+  }
+})
+
+test('迭代3 草稿可靠性：保存状态明示/写失败不静默/多标签页同步不覆盖', async () => {
+  const app = read('app.js')
+  const html = read('index.html')
+  // 话题框下有草稿状态行
+  assert.match(html, /id="draftLine"/)
+  // 保存成功明示字数、超封顶明示、写失败明说刷新会丢
+  assert.match(app, /草稿已自动存本机/)
+  assert.match(app, /只存前 \$\{TOPIC_DRAFT_MAX\} 字/)
+  assert.match(app, /草稿没存下（本机存储写入失败/)
+  assert.match(app, /草稿没清掉（存储写入失败）/)
+  // 多标签页同步：订阅草稿键；本页正在打字（聚焦）或有未落盘内容不覆盖
+  assert.match(app, /e\.key === DRAFT_STORAGE_KEY/)
+  assert.match(app, /current === lastSavedDraft && document\.activeElement !== \$\('topic'\)/)
+  assert.match(app, /本页正在写的内容没被覆盖/)
+  // 启动恢复草稿时明示
+  assert.match(app, /已恢复上次未发草稿/)
+  // 草稿仍不进配置导出/调试导出
+  assert.ok(!/topicDraft/.test(app), 'app 不得把草稿写进导出')
+  // draftStore 写失败如实返回 false（界面据此报警，不假装已保存）
+  globalThis.localStorage = {
+    getItem: () => null,
+    setItem: () => { throw new Error('QuotaExceededError') },
+    removeItem: () => {},
+  }
+  try {
+    const { draftStore, DRAFT_STORAGE_KEY } = await import('../storage-local.js')
+    assert.equal(DRAFT_STORAGE_KEY, 'ai-group-chat:topicDraft')
+    assert.equal(draftStore.set('存不下的话题'), false)
+    assert.equal(draftStore.clear(), false)
+  } finally {
+    delete globalThis.localStorage
+  }
+})
+
+test('迭代4 上一轮记录防丢：白名单/封顶截断/恢复与清除/不进导出', async () => {
+  const app = read('app.js')
+  const html = read('index.html')
+  assert.match(html, /id="clearTranscriptBtn"/)
+  assert.match(html, /上一轮讨论记录只存本机浏览器（不进配置导出）/)
+  // 成功保存明示三态、启动恢复明示、清除失败明示
+  assert.match(app, /本轮记录已存本机，刷新\/重开可恢复/)
+  assert.match(app, /回复已截断保存/)
+  assert.match(app, /本轮记录没存下（本机存储写入失败）/)
+  assert.match(app, /已恢复上一轮讨论记录/)
+  assert.match(app, /清除失败：本机存储写入失败/)
+  // 记录不进配置导出 payload
+  const payloadLine = app.split('\n').find((l) => l.includes('members, settings:'))
+  assert.ok(payloadLine && !/transcript/i.test(payloadLine), '导出不得带讨论记录')
+
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  }
+  try {
+    const { transcriptStore, TRANSCRIPT_MAX_CHARS } = await import('../storage-local.js')
+    // 白名单：多余字段（含 key 样式）不落盘
+    const r = transcriptStore.set({
+      topic: '话题', mode: 'roundtable', at: '2026-12-21T20:30:00.000Z',
+      monthlyUsedTokens: 123, apiKey: 'sk-should-not-persist',
+      results: [{ member: '甲', ok: true, reply: '回复', apiKey: 'sk-nope', usage: { total_tokens: 10 } }],
+    })
+    assert.deepEqual(r, { ok: true, truncated: false })
+    const raw = [...store.values()].join('')
+    assert.ok(!raw.includes('sk-should-not-persist') && !raw.includes('sk-nope'))
+    const got = transcriptStore.get()
+    assert.equal(got.topic, '话题')
+    assert.equal(got.results[0].reply, '回复')
+    assert.equal(got.monthlyUsedTokens, 123)
+    // 封顶截断并标记，落盘总量不超封顶太多（截断后 JSON 应 <= 封顶）
+    const big = transcriptStore.set({
+      topic: '大话题', mode: 'debate', monthlyUsedTokens: 1,
+      results: Array.from({ length: 8 }, (_, i) => (
+        { member: `成员${i}`, ok: true, reply: '字'.repeat(40000) })),
+    })
+    assert.deepEqual(big, { ok: true, truncated: true })
+    assert.equal(transcriptStore.get().truncated, true)
+    assert.ok(JSON.stringify(transcriptStore.get()).length <= TRANSCRIPT_MAX_CHARS)
+    // 损坏数据 get 返回 null 不抛错；清除后为 null
+    store.set('ai-group-chat:lastTranscript', '{"topic":123}')
+    assert.equal(transcriptStore.get(), null)
+    assert.equal(transcriptStore.clear(), true)
+    assert.equal(transcriptStore.get(), null)
+    // 写失败如实 ok=false
+    globalThis.localStorage.setItem = () => { throw new Error('QuotaExceededError') }
+    assert.equal(transcriptStore.set({ topic: 'x', results: [] }).ok, false)
+    assert.equal(transcriptStore.clear(), false)
+  } finally {
+    delete globalThis.localStorage
+  }
+})
+
+test('迭代5 上一轮记录多标签页同步：新一轮切换/清除停用/讨论中不中途换', async () => {
+  const app = read('app.js')
+  const html = read('index.html')
+  assert.match(html, /另一标签页清掉记录或完成新一轮，本页会同步/)
+  // 订阅记录键；清全部存储（key=null）一并跟随
+  assert.match(app, /e\.key === TRANSCRIPT_STORAGE_KEY/)
+  assert.match(app, /syncDraftFromOtherTab\(e\); syncTranscriptFromOtherTab\(e\)/)
+  // 新一轮：总结切过去并明示，不自动刷全文
+  assert.match(app, /另一标签页完成了新一轮讨论/)
+  assert.match(app, /本页「生成总结」已切到新一轮；刷新页面可看新一轮全文/)
+  // 清除：总结停用并明示已显示内容保留到刷新
+  assert.match(app, /另一标签页已清除本机讨论记录，本页「生成总结」已停用/)
+  // 同一轮不重复提示、更旧记录不盖本页新结果（按完成时间判断）
+  assert.match(app, /stored\.at === lastDiscussionAt/)
+  assert.match(app, /stored\.at < lastDiscussionAt/)
+  // 清的是更旧记录时不误杀本页没存下的新结果
+  assert.match(app, /clearedAt !== lastDiscussionAt/)
+  // 讨论中不中途换记录，结束后再同步
+  assert.match(app, /if \(discussing\) \{ pendingTranscriptEvent = e; return \}/)
+  assert.match(app, /pendingTranscriptEvent = null/)
+  // 键名与存储实际落盘键一致
+  const store = new Map()
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  }
+  try {
+    const { transcriptStore, TRANSCRIPT_STORAGE_KEY } = await import('../storage-local.js')
+    assert.equal(TRANSCRIPT_STORAGE_KEY, 'ai-group-chat:lastTranscript')
+    transcriptStore.set({ topic: '同步话题', results: [{ member: '甲', ok: true, reply: '好' }] })
+    assert.ok(store.has(TRANSCRIPT_STORAGE_KEY), '记录必须落在订阅的键上')
+    assert.equal(transcriptStore.get().topic, '同步话题')
+  } finally {
+    delete globalThis.localStorage
+  }
+})
+
+test('迭代6 导出本轮记录：Markdown 拼装/不含 key/按钮与总结同启停', async () => {
+  const { buildTranscriptMarkdown, transcriptFilename } =
+    await import('../transcript-export.js')
+  const md = buildTranscriptMarkdown({
+    topic: '要不要上新版', mode: 'debate', at: '2026-12-23T12:00:00.000Z',
+    truncated: true, monthlyUsedTokens: 1234,
+    results: [
+      { member: '甲', round: 1, ok: true, reply: '先小步上。', usage: { total_tokens: 100 } },
+      { member: '乙', ok: false, error: '限流' },
+      { member: '丙', ok: false, skipped: true, error: '已停用' },
+    ],
+  }, '总结正文')
+  assert.match(md, /# AI群聊讨论记录/)
+  assert.match(md, /话题：要不要上新版/)
+  assert.match(md, /模式：debate/)
+  assert.match(md, /截断版/)
+  assert.match(md, /### 甲（第 1 轮）\n\n先小步上。/)
+  assert.match(md, /发言失败：限流/)
+  assert.match(md, /已跳过：已停用/)
+  assert.match(md, /本轮用量：100 token/)
+  assert.match(md, /本月累计：1234 token/)
+  assert.match(md, /## 主持人总结\n\n总结正文/)
+  assert.doesNotMatch(md, /sk-[A-Za-z0-9]/)
+  // 空记录不崩；文件名只用时间不塞话题
+  assert.match(buildTranscriptMarkdown(null), /# AI群聊讨论记录/)
+  assert.match(transcriptFilename('2026-12-23T12:05:00'), /^ai-group-chat-20261223-1205\.md$/)
+  assert.match(transcriptFilename('不是时间'), /^ai-group-chat-\d{8}-\d{4}\.md$/)
+  // 界面接线：按钮存在且默认停用，与总结同启停；SW 缓存含新文件
+  const app = read('app.js')
+  const html = read('index.html')
+  const sw = read('sw.js')
+  assert.match(html, /<button id="exportTranscriptBtn" disabled>导出本轮记录<\/button>/)
+  assert.match(html, /下载为 Markdown 文件存档（不含 key）/)
+  assert.match(app, /function setRecordButtonsEnabled\(enabled\)/)
+  assert.match(app, /buildTranscriptMarkdown\(record, buildLocalSummary\(lastDiscussion\)\)/)
+  assert.match(sw, /'\.\/transcript-export\.js'/)
+  assert.match(sw, /v0\.5\.5-iter6/)
 })

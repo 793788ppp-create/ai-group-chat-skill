@@ -40,12 +40,16 @@
       <div class="row"><button id="selectAllBtn" type="button">全部启用成员（默认）</button></div>
       <p class="hint">点成员名可 @ 指定（顺序即发言顺序）；未指定 = 全部启用成员。主动指定后把选中者全部取消/停用会变成空选，发送将被拒绝、零调用，不会自动恢复全员。辩论模式任何规模先确认；超过 3 位成员同样先弹成本预估确认。</p>
       <textarea id="topic" rows="3" placeholder="输入话题，话题会分别发给每位出场成员背后的厂商…"></textarea>
+      <p id="draftLine" class="hint"></p>
       <p id="estimateLine" class="hint"></p>
       <div class="row actions">
         <button id="sendBtn" class="primary">开始讨论</button>
         <button id="stopBtn" disabled>喊停</button>
         <button id="summaryBtn" disabled>生成总结</button>
+        <button id="exportTranscriptBtn" disabled>导出本轮记录</button>
+        <button id="clearTranscriptBtn" disabled>清除本机记录</button>
       </div>
+      <p class="hint">上一轮讨论记录只存本机浏览器（不进配置导出），刷新/重开自动恢复；新一轮成功后覆盖旧记录，可点「清除本机记录」删掉。另一标签页清掉记录或完成新一轮，本页会同步（总结切到新一轮或停用）。点「导出本轮记录」可把本轮话题、各成员发言与总结下载为 Markdown 文件存档（不含 key）。</p>
     </div>
   </section>
   <section id="view-members" class="view">
